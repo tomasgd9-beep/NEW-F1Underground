@@ -135,6 +135,67 @@ export function addAsset(
   return { ...picks, double: picks[mover], [mover]: asset.id };
 }
 
+/** Can this asset sit in this slot? Constructors only in "team"; ×2 needs an eligible driver. */
+export function fitsSlot(asset: Pick<LineupAsset, "kind" | "price">, slot: Slot, doubleCap = 20): boolean {
+  if (asset.kind === "constructor") return slot === "team";
+  if (slot === "team") return false;
+  return slot !== "double" || doubleEligible(asset, doubleCap);
+}
+
+export type MoveResult = { ok: true; picks: Picks } | { ok: false; reason: "same" | "empty" | "wrong_kind" | "double_cap"; assetId?: AssetId };
+
+/**
+ * Move the asset in `from` to `to`, inside your own team. An empty `to` takes it and `from` is
+ * left empty; a filled `to` swaps places with it. Both assets must fit their new slots.
+ */
+export function moveWithin(
+  picks: Picks,
+  from: Slot,
+  to: Slot,
+  byId: ReadonlyMap<AssetId, LineupAsset>,
+  doubleCap = 20,
+): MoveResult {
+  if (from === to) return { ok: false, reason: "same" };
+  const aId = picks[from];
+  const a = aId ? byId.get(aId) : undefined;
+  if (!a) return { ok: false, reason: "empty" };
+  const check = (x: LineupAsset, s: Slot): MoveResult | null =>
+    fitsSlot(x, s, doubleCap)
+      ? null
+      : { ok: false, reason: s === "double" && x.kind === "driver" ? "double_cap" : "wrong_kind", assetId: x.id };
+  const bad = check(a, to);
+  if (bad) return bad;
+  const bId = picks[to];
+  const b = bId ? byId.get(bId) : undefined;
+  if (b) {
+    const badB = check(b, from);
+    if (badB) return badB;
+  }
+  return { ok: true, picks: { ...picks, [to]: a.id, [from]: bId ?? null } };
+}
+
+/**
+ * Put an asset from the list into a slot: whoever was there leaves the team. If the asset is
+ * already in your team, it's a move within the team instead (swap or move).
+ */
+export function placeIn(
+  asset: LineupAsset,
+  slot: Slot,
+  picks: Picks,
+  byId: ReadonlyMap<AssetId, LineupAsset>,
+  doubleCap = 20,
+): MoveResult {
+  const at = SLOTS.find((s) => picks[s] === asset.id);
+  if (at) return at === slot ? { ok: true, picks } : moveWithin(picks, at, slot, byId, doubleCap);
+  if (!fitsSlot(asset, slot, doubleCap))
+    return {
+      ok: false,
+      reason: slot === "double" && asset.kind === "driver" ? "double_cap" : "wrong_kind",
+      assetId: asset.id,
+    };
+  return { ok: true, picks: { ...picks, [slot]: asset.id } };
+}
+
 /**
  * Put an asset in ×2. If it's already in the team, the two swap places (the old ×2 takes its
  * slot); if it's from outside, it replaces the old ×2, who leaves the team.

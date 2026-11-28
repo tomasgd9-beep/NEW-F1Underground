@@ -10,7 +10,9 @@ import {
   describeIssue,
   doubleEligible,
   lineupIssues,
-  makeDouble,
+  moveWithin,
+  placeIn,
+  type MoveResult,
   teamPrice,
   type AssetId,
   type Picks,
@@ -115,6 +117,31 @@ export function TeamBuilder({
     window.scrollTo({ top, behavior: "smooth" });
   }
 
+  function whyNot(r: MoveResult): string {
+    if (r.ok) return "";
+    const a = r.assetId ? byId.get(r.assetId) : undefined;
+    if (r.reason === "double_cap" && a)
+      return `${a.ticker} costs ${fmt(a.price)}: the ×2 driver must cost under ${doubleCap}.`;
+    if (r.reason === "wrong_kind")
+      return a?.kind === "constructor" ? "Constructors only go in the C slot." : "Drivers can't go in the C slot.";
+    return "";
+  }
+  /** Apply a move; on failure explain it and keep the current selection. */
+  function apply(r: MoveResult): boolean {
+    if (r.ok) {
+      setPicks(r.picks);
+      setActive(null);
+      setError(null);
+      return true;
+    }
+    setError(whyNot(r) || null);
+    return false;
+  }
+
+  /**
+   * Tap a slot. With another slot selected, the two act together: the filled one moves into
+   * the other (an empty slot takes it, a filled one swaps). Tap the same slot again to cancel.
+   */
   function chooseSlot(slot: Slot) {
     if (locked) return;
     setError(null);
@@ -122,76 +149,98 @@ export function TeamBuilder({
       setActive(null);
       return;
     }
-    // Choosing a new ×2 has to be resolved (or cancelled) first: other slots
-    // never switch to their own picker, and the page never scrolls away.
-    if (active === "double") {
-      const id = picks[slot];
-      const a = id ? byId.get(id) : undefined;
-      if (a) {
-        // A teammate (or the constructor, which explains why not) goes into ×2.
-        doubleTo(a);
-      } else if (slot !== "team" && picks.double) {
-        // An empty driver slot: the ×2 driver moves down into it and ×2 is left empty.
-        setPicks({ ...picks, [slot]: picks.double, double: null });
-        setActive(null);
-      } else {
-        setError(
-          slot === "team"
-            ? "Constructors can't be ×2."
-            : `Tap a driver under ${doubleCap} in your team or the list, or Cancel.`,
-        );
-      }
-      return;
-    }
-    // A driver slot is selected and ×2 is tapped next: that driver moves into ×2
-    // (swapping with the old ×2, if there was one).
-    if (slot === "double" && active && active !== "team" && picks[active]) {
-      const a = byId.get(picks[active]!);
-      if (a) {
-        doubleTo(a);
+    if (active && (picks[active] || picks[slot])) {
+      const r = picks[active]
+        ? moveWithin(picks, active, slot, byId, doubleCap)
+        : moveWithin(picks, slot, active, byId, doubleCap);
+      // Drivers and the constructor never mix: just switch to the tapped slot.
+      const mixesKinds = (active === "team") !== (slot === "team");
+      if (r.ok || !mixesKinds) {
+        apply(r);
         return;
       }
     }
     setActive(slot);
-    // A filled ×2 is usually swapped with a teammate right here: don't scroll away.
-    if (slot === "double" && picks.double) return;
+    // A filled slot is usually moved within the team right here: don't scroll away.
+    if (picks[slot]) return;
     if (stacked() || slot === "team") requestAnimationFrame(() => jumpTo(slot === "team" ? "constructor" : "driver"));
   }
 
-  function whyNotDouble(a: TeamAsset) {
-    return a.kind === "constructor"
-      ? "Constructors can't be ×2."
-      : `${a.ticker} costs ${fmt(a.price)}: the ×2 driver must cost under ${doubleCap}.`;
+  // Drag: a team slot onto another slot (move or swap) or onto a list row (that asset replaces
+  // it); a list row onto a slot (it replaces whoever's there).
+  type Drag = { slot: Slot } | { asset: AssetId };
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const endDrag = () => {
+    setDrag(null);
+    setOver(null);
+  };
+  const startDrag = (d: Drag) => (e: React.DragEvent) => {
+    e.dataTransfer.setData("text/plain", JSON.stringify(d));
+    e.dataTransfer.effectAllowed = "move";
+    setDrag(d);
+  };
+  /** What dropping the current drag on a slot / a list asset would do. */
+  function dropOnSlot(d: Drag, slot: Slot): MoveResult {
+    if ("slot" in d) return moveWithin(picks, d.slot, slot, byId, doubleCap);
+    const a = byId.get(d.asset);
+    return a ? placeIn(a, slot, picks, byId, doubleCap) : { ok: false, reason: "empty" };
   }
-  function doubleTo(a: TeamAsset) {
-    const next = makeDouble(a, picks, doubleCap);
-    if (!next) {
-      setError(whyNotDouble(a));
-      return;
-    }
-    setPicks(next);
-    setActive(null);
+  function dropOnAsset(d: Drag, a: TeamAsset): MoveResult {
+    if ("asset" in d) return { ok: false, reason: "same" };
+    return placeIn(a, d.slot, picks, byId, doubleCap);
   }
-
-  // Drag any driver onto the ×2 slot.
-  const [dragging, setDragging] = useState<AssetId | null>(null);
-  const [overDouble, setOverDouble] = useState(false);
-  const dragProps = (a: TeamAsset) =>
-    locked || a.kind !== "driver"
+  const slotDnd = (slot: Slot) =>
+    locked
+      ? {}
+      : {
+          ...(picks[slot] ? { draggable: true, onDragStart: startDrag({ slot }), onDragEnd: endDrag } : {}),
+          onDragOver: (e: React.DragEvent) => {
+            if (!drag) return;
+            e.preventDefault();
+            setOver(`slot:${slot}`);
+          },
+          onDragLeave: () => setOver((o) => (o === `slot:${slot}` ? null : o)),
+          onDrop: (e: React.DragEvent) => {
+            e.preventDefault();
+            if (drag) apply(dropOnSlot(drag, slot));
+            endDrag();
+          },
+        };
+  const rowDnd = (a: TeamAsset) =>
+    locked
       ? {}
       : {
           draggable: true,
-          onDragStart: (e: React.DragEvent) => {
-            e.dataTransfer.setData("text/plain", a.id);
-            e.dataTransfer.effectAllowed = "move";
-            setDragging(a.id);
+          onDragStart: startDrag({ asset: a.id }),
+          onDragEnd: endDrag,
+          onDragOver: (e: React.DragEvent) => {
+            if (!drag || !("slot" in drag)) return;
+            e.preventDefault();
+            setOver(`asset:${a.id}`);
           },
-          onDragEnd: () => {
-            setDragging(null);
-            setOverDouble(false);
+          onDragLeave: () => setOver((o) => (o === `asset:${a.id}` ? null : o)),
+          onDrop: (e: React.DragEvent) => {
+            e.preventDefault();
+            if (drag) apply(dropOnAsset(drag, a));
+            endDrag();
           },
         };
-  const draggingAsset = dragging ? byId.get(dragging) : undefined;
+  /** While dragging, or with a filled slot selected: can this slot take part? */
+  function slotTarget(slot: Slot): boolean | null {
+    if (drag) {
+      if ("slot" in drag && drag.slot === slot) return null;
+      return dropOnSlot(drag, slot).ok;
+    }
+    if (active && active !== slot && picks[active] && (active === "team") === (slot === "team"))
+      return moveWithin(picks, active, slot, byId, doubleCap).ok;
+    return null;
+  }
+  function rowTarget(a: TeamAsset): boolean | null {
+    if (drag && "slot" in drag) return dropOnAsset(drag, a).ok;
+    if (active && !drag) return placeIn(a, active, picks, byId, doubleCap).ok;
+    return null;
+  }
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("price");
   const [error, setError] = useState<string | null>(null);
@@ -217,16 +266,22 @@ export function TeamBuilder({
   function tap(a: TeamAsset) {
     if (locked) return;
     setError(null);
-    if (active === "double") {
-      doubleTo(a);
-      return;
+    // A slot is selected: the tapped asset goes there (replacing whoever's in it).
+    if (active) {
+      const r = placeIn(a, active, picks, byId, doubleCap);
+      if (r.ok || picks[active]) {
+        if (apply(r) && stacked())
+          requestAnimationFrame(() => builderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        return;
+      }
+      // An empty slot it can't take (e.g. a constructor while D3 is selected): add it normally.
     }
     const at = SLOTS.find((s) => picks[s] === a.id);
     if (at) {
       setPicks({ ...picks, [at]: null });
       return;
     }
-    const next = addAsset(a, picks, active, byId, doubleCap);
+    const next = addAsset(a, picks, null, byId, doubleCap);
     if (!next) {
       setError(
         a.kind === "driver" && !picks.double && !doubleEligible(a, doubleCap)
@@ -278,8 +333,9 @@ export function TeamBuilder({
     inTeam,
     onTap: tap,
     choosingDouble: active === "double",
-    canDouble: (a: TeamAsset) => doubleEligible(a, doubleCap),
-    dragProps,
+    target: rowTarget,
+    over,
+    rowDnd,
   };
 
   return (
@@ -320,35 +376,16 @@ export function TeamBuilder({
             const a = id ? byId.get(id) : undefined;
             const on = active === slot;
             const isDouble = slot === "double";
-            // While choosing a new ×2 or dragging, show who can go there.
-            const dropOk = isDouble && draggingAsset ? doubleEligible(draggingAsset, doubleCap) : null;
-            const swapTarget = active === "double" && !isDouble && slot !== "team" && a ? doubleEligible(a, doubleCap) : null;
+            // While dragging or with a filled slot selected, show which slots can take part.
+            const target = slotTarget(slot);
+            const isOver = over === `slot:${slot}`;
             return (
               <li
                 key={slot}
-                {...(a && slot !== "team" ? dragProps(a as TeamAsset) : {})}
-                {...(isDouble && !locked
-                  ? {
-                      onDragOver: (e: React.DragEvent) => {
-                        e.preventDefault();
-                        setOverDouble(true);
-                      },
-                      onDragLeave: () => setOverDouble(false),
-                      onDrop: (e: React.DragEvent) => {
-                        e.preventDefault();
-                        setOverDouble(false);
-                        const d = byId.get(e.dataTransfer.getData("text/plain"));
-                        setDragging(null);
-                        if (d) {
-                          setError(null);
-                          doubleTo(d);
-                        }
-                      },
-                    }
-                  : {})}
-                className={`${dropOk === true ? (overDouble ? "bg-navy/15 dark:bg-white/15" : "bg-navy/5 dark:bg-white/5") : ""} ${
-                  dropOk === false ? "opacity-50" : ""
-                } ${swapTarget === false ? "opacity-40" : ""}`}
+                {...slotDnd(slot)}
+                className={`${target === true ? (isOver ? "bg-navy/15 dark:bg-white/15" : "bg-navy/5 dark:bg-white/5") : ""} ${
+                  target === false ? "opacity-40" : ""
+                } ${drag && "slot" in drag && drag.slot === slot ? "opacity-50" : ""}`}
               >
                 <div
                   role={locked ? undefined : "button"}
@@ -356,7 +393,7 @@ export function TeamBuilder({
                   onClick={() => chooseSlot(slot)}
                   onKeyDown={(e) => e.key === "Enter" && chooseSlot(slot)}
                   className={`flex h-10 items-center gap-2 px-3 text-sm ${on ? "bg-red/10 outline-2 -outline-offset-2 outline-red" : ""} ${
-                    dropOk === true ? "outline-2 -outline-offset-2 outline-dashed outline-navy dark:outline-white" : ""
+                    target === true && !on ? "outline-2 -outline-offset-2 outline-dashed outline-navy dark:outline-white" : ""
                   } ${
                     locked ? "" : "cursor-pointer"
                   }`}
@@ -650,16 +687,18 @@ function Group({
   inTeam,
   onTap,
   choosingDouble,
-  canDouble,
-  dragProps,
+  target,
+  over,
+  rowDnd,
 }: {
   title?: string;
   rows: TeamAsset[];
   inTeam: Set<AssetId>;
   onTap: (a: TeamAsset) => void;
   choosingDouble: boolean;
-  canDouble: (a: TeamAsset) => boolean;
-  dragProps: (a: TeamAsset) => object;
+  target: (a: TeamAsset) => boolean | null;
+  over: string | null;
+  rowDnd: (a: TeamAsset) => object;
 }) {
   if (rows.length === 0) return null;
   return (
@@ -671,16 +710,18 @@ function Group({
       )}
       {rows.map((a) => {
         const picked = inTeam.has(a.id);
-        const dim = choosingDouble && !canDouble(a);
+        const t = target(a);
+        const dim = t === false;
+        const isOver = t === true && over === `asset:${a.id}`;
         return (
           <div
             key={a.id}
             role="row"
             onClick={() => onTap(a)}
-            {...dragProps(a)}
+            {...rowDnd(a)}
             className={`${COLS} cursor-pointer items-center border-t border-line py-1.5 ${
               picked ? "bg-red/10 dark:bg-red/20" : "hover:bg-black/[.03] dark:hover:bg-white/[.04]"
-            } ${dim ? "opacity-40" : ""}`}
+            } ${dim ? "opacity-40" : ""} ${isOver ? "outline-2 -outline-offset-2 outline-dashed outline-navy dark:outline-white" : ""}`}
           >
             <span role="cell" className="flex min-w-0 items-center gap-2">
               <span className="h-6 w-1 shrink-0 rounded" style={{ background: a.colour }} />

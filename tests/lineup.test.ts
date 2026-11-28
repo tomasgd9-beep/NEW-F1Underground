@@ -4,6 +4,8 @@ import {
   budgetPenalty,
   lineupIssues,
   makeDouble,
+  moveWithin,
+  placeIn,
   slotFor,
   teamPrice,
   type LineupAsset,
@@ -75,6 +77,24 @@ describe("tap to add", () => {
     expect(addAsset(extra, picks, null, all)).toEqual({ d1: "s1", d2: "s6", d3: "s4", d4: "s5", double: "s2" });
     expect(addAsset(extra, { d1: "s1", d2: "s3", d3: "s1", d4: "s3" }, null, all)).toBeNull();
     expect(addAsset(byId.get("s5")!, {}, null, byId)).toEqual({ double: "s5" });
+  });
+  it("moves within the team: empty slot takes it, filled slot swaps, rules hold", () => {
+    const picks: Picks = { double: "s4", d1: "s5", d2: "s1", team: "c1" };
+    expect(moveWithin(picks, "double", "d3", byId)).toEqual({ ok: true, picks: { ...picks, double: null, d3: "s4" } });
+    expect(moveWithin(picks, "double", "d1", byId)).toEqual({ ok: true, picks: { ...picks, double: "s5", d1: "s4" } });
+    expect(moveWithin(picks, "d1", "double", byId)).toEqual({ ok: true, picks: { ...picks, double: "s5", d1: "s4" } });
+    expect(moveWithin(picks, "double", "d2", byId)).toMatchObject({ ok: false, reason: "double_cap", assetId: "s1" });
+    expect(moveWithin(picks, "d2", "double", byId)).toMatchObject({ ok: false, reason: "double_cap" });
+    expect(moveWithin(picks, "team", "d3", byId)).toMatchObject({ ok: false, reason: "wrong_kind" });
+    expect(moveWithin(picks, "d4", "d1", byId)).toMatchObject({ ok: false, reason: "empty" });
+  });
+  it("places a list asset: replaces the occupant, or moves if already in the team", () => {
+    const picks: Picks = { double: "s4", d1: "s5", team: "c1" };
+    expect(placeIn(byId.get("s2")!, "double", picks, byId)).toEqual({ ok: true, picks: { ...picks, double: "s2" } });
+    expect(placeIn(byId.get("s1")!, "d1", picks, byId)).toEqual({ ok: true, picks: { ...picks, d1: "s1" } });
+    expect(placeIn(byId.get("s1")!, "double", picks, byId)).toMatchObject({ ok: false, reason: "double_cap" });
+    expect(placeIn(byId.get("c1")!, "d2", picks, byId)).toMatchObject({ ok: false, reason: "wrong_kind" });
+    expect(placeIn(byId.get("s5")!, "double", picks, byId)).toEqual({ ok: true, picks: { ...picks, double: "s5", d1: "s4" } });
   });
   it("makes ×2: swaps with a teammate, replaces with an outsider", () => {
     const picks: Picks = { double: "s4", d1: "s5", d2: "s1" };
