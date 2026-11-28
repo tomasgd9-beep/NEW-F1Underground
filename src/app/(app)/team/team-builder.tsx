@@ -143,6 +143,15 @@ export function TeamBuilder({
       }
       return;
     }
+    // A driver slot is selected and ×2 is tapped next: that driver moves into ×2
+    // (swapping with the old ×2, if there was one).
+    if (slot === "double" && active && active !== "team" && picks[active]) {
+      const a = byId.get(picks[active]!);
+      if (a) {
+        doubleTo(a);
+        return;
+      }
+    }
     setActive(slot);
     // A filled ×2 is usually swapped with a teammate right here: don't scroll away.
     if (slot === "double" && picks.double) return;
