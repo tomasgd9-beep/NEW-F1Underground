@@ -122,13 +122,26 @@ export function TeamBuilder({
       setActive(null);
       return;
     }
-    // Choosing a new ×2: tapping a teammate's slot swaps them into ×2.
-    if (active === "double" && slot !== "team" && picks[slot]) {
-      const a = byId.get(picks[slot]!);
+    // Choosing a new ×2 has to be resolved (or cancelled) first: other slots
+    // never switch to their own picker, and the page never scrolls away.
+    if (active === "double") {
+      const id = picks[slot];
+      const a = id ? byId.get(id) : undefined;
       if (a) {
+        // A teammate (or the constructor, which explains why not) goes into ×2.
         doubleTo(a);
-        return;
+      } else if (slot !== "team" && picks.double) {
+        // An empty driver slot: the ×2 driver moves down into it and ×2 is left empty.
+        setPicks({ ...picks, [slot]: picks.double, double: null });
+        setActive(null);
+      } else {
+        setError(
+          slot === "team"
+            ? "Constructors can't be ×2."
+            : `Tap a driver under ${doubleCap} in your team or the list, or Cancel.`,
+        );
       }
+      return;
     }
     setActive(slot);
     // A filled ×2 is usually swapped with a teammate right here: don't scroll away.
@@ -373,7 +386,9 @@ export function TeamBuilder({
                     <span className="text-muted">
                       {locked
                         ? "Empty"
-                        : on
+                        : active === "double" && picks.double && !isDouble && slot !== "team"
+                          ? `Tap to move ${name(picks.double)} here`
+                          : on
                           ? isDouble
                             ? `Tap a driver under ${doubleCap}`
                             : "Now tap an asset in the list"
@@ -563,7 +578,7 @@ export function TeamBuilder({
               <span className="font-semibold">
                 {active === "double"
                   ? picks.double
-                    ? `Choose new ×2 · your team swaps places, others replace ${name(picks.double)}`
+                    ? `Choose new ×2 · your team swaps places, others replace ${name(picks.double)}, empty slot moves ${name(picks.double)} there`
                     : `Choose your ×2 · a driver under ${doubleCap}`
                   : `Choosing ${SLOT_LABEL[active]}`}
               </span>
