@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { budgetPenalty, lineupIssues, slotFor, teamPrice, type LineupAsset, type Picks } from "@/lib/lineup";
+import {
+  addAsset,
+  budgetPenalty,
+  lineupIssues,
+  makeDouble,
+  slotFor,
+  teamPrice,
+  type LineupAsset,
+  type Picks,
+} from "@/lib/lineup";
 
 const assets: LineupAsset[] = [
   { id: "s1", kind: "driver", price: 45.91 },
@@ -50,11 +59,30 @@ describe("lineup issues", () => {
 });
 
 describe("tap to add", () => {
-  it("fills driver slots first, then ×2 only if eligible", () => {
+  it("puts the first eligible pick in ×2, ineligible ones in driver slots", () => {
     const full: Picks = { d1: "s1", d2: "s2", d3: "s3", d4: "s4" };
-    expect(slotFor(byId.get("s5")!, {}, null)).toBe("d1");
+    expect(slotFor(byId.get("s5")!, {}, null)).toBe("double");
+    expect(slotFor(byId.get("s5")!, { double: "s4" }, null)).toBe("d1");
+    expect(slotFor(byId.get("s1")!, {}, null)).toBe("d1");
+    expect(slotFor(byId.get("s3")!, {}, null)).toBe("d1"); // exactly 20: not eligible
     expect(slotFor(byId.get("s5")!, full, null)).toBe("double");
     expect(slotFor(byId.get("s3")!, full, null)).toBeNull();
+  });
+  it("never gets stuck on an empty ×2: an eligible teammate moves up", () => {
+    const picks: Picks = { d1: "s1", d2: "s2", d3: "s4", d4: "s5" };
+    const extra: LineupAsset = { id: "s6", kind: "driver", price: 30 };
+    const all = new Map([...byId, ["s6", extra]]);
+    expect(addAsset(extra, picks, null, all)).toEqual({ d1: "s1", d2: "s6", d3: "s4", d4: "s5", double: "s2" });
+    expect(addAsset(extra, { d1: "s1", d2: "s3", d3: "s1", d4: "s3" }, null, all)).toBeNull();
+    expect(addAsset(byId.get("s5")!, {}, null, byId)).toEqual({ double: "s5" });
+  });
+  it("makes ×2: swaps with a teammate, replaces with an outsider", () => {
+    const picks: Picks = { double: "s4", d1: "s5", d2: "s1" };
+    expect(makeDouble(byId.get("s5")!, picks)).toEqual({ double: "s5", d1: "s4", d2: "s1" });
+    expect(makeDouble(byId.get("s2")!, picks)).toEqual({ double: "s2", d1: "s5", d2: "s1" });
+    expect(makeDouble(byId.get("s1")!, picks)).toBeNull();
+    expect(makeDouble(byId.get("s3")!, picks)).toBeNull();
+    expect(makeDouble(byId.get("c1")!, picks)).toBeNull();
   });
   it("respects the chosen slot when the asset fits it", () => {
     expect(slotFor(byId.get("s4")!, {}, "double")).toBe("double");

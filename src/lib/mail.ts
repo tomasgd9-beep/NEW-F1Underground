@@ -27,6 +27,15 @@ export async function sendMail(to: string, subject: string, text: string, html?:
     console.log(`\n[dev] Email to ${to}: ${subject}\n${text}\n`);
     return;
   }
+  // Test (preview) deployments never email the league: only addresses listed in TEST_EMAILS.
+  if (process.env.VERCEL_ENV === "preview") {
+    const allow = (process.env.TEST_EMAILS ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+    if (!allow.includes(to.trim().toLowerCase())) {
+      console.log(`[test] Not emailing ${to} from a test deployment: ${subject}`);
+      return;
+    }
+    subject = `[TEST] ${subject}`;
+  }
   await getTransport().sendMail({ from: emailFrom(), to, subject, text, html, ...extras });
 }
 

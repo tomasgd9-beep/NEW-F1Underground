@@ -88,7 +88,15 @@ export function emptySlots(picks: Picks): Slot[] {
   return SLOTS.filter((s) => !picks[s]);
 }
 
-/** Where a tapped asset should go: the chosen slot if it fits, else the first suitable empty one. */
+/** Can this asset take the ×2 slot? Drivers strictly under the cap; never constructors. */
+export function doubleEligible(asset: Pick<LineupAsset, "kind" | "price">, doubleCap = 20): boolean {
+  return asset.kind === "driver" && asset.price < doubleCap;
+}
+
+/**
+ * Where a tapped asset should go: the chosen slot if it fits, else the first suitable empty
+ * one. ×2 comes first for eligible drivers, so the first eligible pick fills it.
+ */
 export function slotFor(
   asset: LineupAsset,
   picks: Picks,
@@ -98,10 +106,46 @@ export function slotFor(
   const fits = (s: Slot) =>
     asset.kind === "constructor"
       ? s === "team"
-      : s !== "team" && (s !== "double" || asset.price < doubleCap);
+      : s !== "team" && (s !== "double" || doubleEligible(asset, doubleCap));
   if (preferred && fits(preferred)) return preferred;
-  const order: Slot[] = asset.kind === "constructor" ? ["team"] : [...DRIVER_SLOTS, "double"];
+  const order: Slot[] = asset.kind === "constructor" ? ["team"] : ["double", ...DRIVER_SLOTS];
   return order.find((s) => fits(s) && !picks[s]) ?? null;
+}
+
+/**
+ * Add a tapped asset to the team. Returns the new picks, or null if there's no room.
+ * If the only free spot is ×2 and the new driver can't take it, an eligible driver already
+ * in the team moves up into ×2 and the new one takes their slot, so the team never gets stuck.
+ */
+export function addAsset(
+  asset: LineupAsset,
+  picks: Picks,
+  preferred: Slot | null,
+  byId: ReadonlyMap<AssetId, LineupAsset>,
+  doubleCap = 20,
+): Picks | null {
+  const slot = slotFor(asset, picks, preferred, doubleCap);
+  if (slot) return { ...picks, [slot]: asset.id };
+  if (asset.kind !== "driver" || picks.double) return null;
+  const mover = DRIVER_SLOTS.find((s) => {
+    const a = picks[s] ? byId.get(picks[s]!) : undefined;
+    return a && !a.out && doubleEligible(a, doubleCap);
+  });
+  if (!mover) return null;
+  return { ...picks, double: picks[mover], [mover]: asset.id };
+}
+
+/**
+ * Put an asset in ×2. If it's already in the team, the two swap places (the old ×2 takes its
+ * slot); if it's from outside, it replaces the old ×2, who leaves the team.
+ * Returns null if the asset can't be ×2.
+ */
+export function makeDouble(asset: LineupAsset, picks: Picks, doubleCap = 20): Picks | null {
+  if (!doubleEligible(asset, doubleCap)) return null;
+  const at = SLOTS.find((s) => picks[s] === asset.id);
+  if (at === "double") return picks;
+  if (at) return { ...picks, double: asset.id, [at]: picks.double ?? null };
+  return { ...picks, double: asset.id };
 }
 
 export function describeIssue(i: Issue, name: (id: AssetId) => string, doubleCap = 20): string {

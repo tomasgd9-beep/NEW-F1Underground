@@ -3,11 +3,14 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Countdown } from "@/components/countdown";
 import {
+  DRIVER_SLOTS,
   SLOTS,
+  addAsset,
   budgetPenalty,
   describeIssue,
+  doubleEligible,
   lineupIssues,
-  slotFor,
+  makeDouble,
   teamPrice,
   type AssetId,
   type Picks,
@@ -66,6 +69,13 @@ export function TeamBuilder({
   const builderRef = useRef<HTMLElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const [dock, setDock] = useState(false);
+  const [barH, setBarH] = useState(48);
+  useEffect(() => {
+    const measure = () => setBarH(document.getElementById("top-bar")?.offsetHeight ?? 48);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   useEffect(() => {
     const el = summaryRef.current;
     if (!el) return;
@@ -82,17 +92,84 @@ export function TeamBuilder({
   // On phones and tablets the list sits below the team: jump between them.
   const stacked = () => typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches;
 
+  const driversRef = useRef<HTMLDivElement>(null);
+  const constructorsRef = useRef<HTMLDivElement>(null);
+  const listHeadRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<"driver" | "constructor">("driver");
+  // Drivers and constructors are one scroll; the tabs only jump, and follow the scroll.
+  useEffect(() => {
+    const onScroll = () => {
+      const c = constructorsRef.current;
+      if (!c) return;
+      const line = barH + (listHeadRef.current?.offsetHeight ?? 0) + 40;
+      setTab(c.getBoundingClientRect().top <= line ? "constructor" : "driver");
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [barH]);
+  function jumpTo(kind: "driver" | "constructor") {
+    const el = (kind === "driver" ? driversRef : constructorsRef).current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY - barH - (listHeadRef.current?.offsetHeight ?? 0) + 1;
+    window.scrollTo({ top, behavior: "smooth" });
+  }
+
   function chooseSlot(slot: Slot) {
     if (locked) return;
+    setError(null);
     if (active === slot) {
       setActive(null);
       return;
     }
+    // Choosing a new ×2: tapping a teammate's slot swaps them into ×2.
+    if (active === "double" && slot !== "team" && picks[slot]) {
+      const a = byId.get(picks[slot]!);
+      if (a) {
+        doubleTo(a);
+        return;
+      }
+    }
     setActive(slot);
-    setTab(slot === "team" ? "constructor" : "driver");
-    if (stacked()) requestAnimationFrame(() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    // A filled ×2 is usually swapped with a teammate right here: don't scroll away.
+    if (slot === "double" && picks.double) return;
+    if (stacked() || slot === "team") requestAnimationFrame(() => jumpTo(slot === "team" ? "constructor" : "driver"));
   }
-  const [tab, setTab] = useState<"driver" | "constructor">("driver");
+
+  function whyNotDouble(a: TeamAsset) {
+    return a.kind === "constructor"
+      ? "Constructors can't be ×2."
+      : `${a.ticker} costs ${fmt(a.price)}: the ×2 driver must cost under ${doubleCap}.`;
+  }
+  function doubleTo(a: TeamAsset) {
+    const next = makeDouble(a, picks, doubleCap);
+    if (!next) {
+      setError(whyNotDouble(a));
+      return;
+    }
+    setPicks(next);
+    setActive(null);
+  }
+
+  // Drag any driver onto the ×2 slot.
+  const [dragging, setDragging] = useState<AssetId | null>(null);
+  const [overDouble, setOverDouble] = useState(false);
+  const dragProps = (a: TeamAsset) =>
+    locked || a.kind !== "driver"
+      ? {}
+      : {
+          draggable: true,
+          onDragStart: (e: React.DragEvent) => {
+            e.dataTransfer.setData("text/plain", a.id);
+            e.dataTransfer.effectAllowed = "move";
+            setDragging(a.id);
+          },
+          onDragEnd: () => {
+            setDragging(null);
+            setOverDouble(false);
+          },
+        };
+  const draggingAsset = dragging ? byId.get(dragging) : undefined;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("price");
   const [error, setError] = useState<string | null>(null);
@@ -112,25 +189,31 @@ export function TeamBuilder({
   const savedEmpty = SLOTS.filter((s) => !saved[s]).map((s) => (s === "double" ? "D1 ×2" : SLOT_LABEL[s]));
   const inTeam = new Set(SLOTS.map((s) => picks[s]).filter(Boolean) as AssetId[]);
   const name = (id: AssetId) => byId.get(id)?.ticker ?? "?";
+  const driversIn = (["double", ...DRIVER_SLOTS] as Slot[]).filter((s) => picks[s]).length;
+  const constructorIn = picks.team ? 1 : 0;
 
   function tap(a: TeamAsset) {
     if (locked) return;
     setError(null);
+    if (active === "double") {
+      doubleTo(a);
+      return;
+    }
     const at = SLOTS.find((s) => picks[s] === a.id);
     if (at) {
       setPicks({ ...picks, [at]: null });
       return;
     }
-    const slot = slotFor(a, picks, active, doubleCap);
-    if (!slot) {
+    const next = addAsset(a, picks, active, byId, doubleCap);
+    if (!next) {
       setError(
-        a.kind === "driver" && a.price >= doubleCap
-          ? `All driver slots are full, and ${a.ticker} is too expensive for ×2. Remove a driver first.`
+        a.kind === "driver" && !picks.double && !doubleEligible(a, doubleCap)
+          ? `Your last driver spot is ×2, and ${a.ticker} costs ${doubleCap} or more. Pick a driver under ${doubleCap}, or remove one.`
           : "That slot is full. Remove a pick first.",
       );
       return;
     }
-    setPicks({ ...picks, [slot]: a.id });
+    setPicks(next);
     const cameFromSlot = active !== null;
     setActive(null);
     if (cameFromSlot && stacked()) {
@@ -154,7 +237,6 @@ export function TeamBuilder({
     const q = query.trim().toLowerCase();
     const rows = assets.filter(
       (a) =>
-        a.kind === tab &&
         !a.out &&
         (!q || a.ticker.toLowerCase().includes(q) || a.name.toLowerCase().includes(q) || a.team.toLowerCase().includes(q)),
     );
@@ -165,9 +247,18 @@ export function TeamBuilder({
       name: (a, b) => a.ticker.localeCompare(b.ticker),
     };
     return rows.sort((a, b) => cmp[sort](a, b) || a.ticker.localeCompare(b.ticker));
-  }, [assets, tab, query, sort]);
+  }, [assets, query, sort]);
+  const drivers = list.filter((a) => a.kind === "driver");
+  const teams = list.filter((a) => a.kind === "constructor");
 
   const deadline = race.deadline ? new Date(race.deadline) : null;
+  const groupProps = {
+    inTeam,
+    onTap: tap,
+    choosingDouble: active === "double",
+    canDouble: (a: TeamAsset) => doubleEligible(a, doubleCap),
+    dragProps,
+  };
 
   return (
     <div className="grid gap-3 lg:grid-cols-[380px_1fr] lg:items-start">
@@ -206,20 +297,53 @@ export function TeamBuilder({
             const id = picks[slot];
             const a = id ? byId.get(id) : undefined;
             const on = active === slot;
+            const isDouble = slot === "double";
+            // While choosing a new ×2 or dragging, show who can go there.
+            const dropOk = isDouble && draggingAsset ? doubleEligible(draggingAsset, doubleCap) : null;
+            const swapTarget = active === "double" && !isDouble && slot !== "team" && a ? doubleEligible(a, doubleCap) : null;
             return (
-              <li key={slot}>
+              <li
+                key={slot}
+                {...(a && slot !== "team" ? dragProps(a as TeamAsset) : {})}
+                {...(isDouble && !locked
+                  ? {
+                      onDragOver: (e: React.DragEvent) => {
+                        e.preventDefault();
+                        setOverDouble(true);
+                      },
+                      onDragLeave: () => setOverDouble(false),
+                      onDrop: (e: React.DragEvent) => {
+                        e.preventDefault();
+                        setOverDouble(false);
+                        const d = byId.get(e.dataTransfer.getData("text/plain"));
+                        setDragging(null);
+                        if (d) {
+                          setError(null);
+                          doubleTo(d);
+                        }
+                      },
+                    }
+                  : {})}
+                className={`${dropOk === true ? (overDouble ? "bg-navy/15 dark:bg-white/15" : "bg-navy/5 dark:bg-white/5") : ""} ${
+                  dropOk === false ? "opacity-50" : ""
+                } ${swapTarget === false ? "opacity-40" : ""}`}
+              >
                 <div
                   role={locked ? undefined : "button"}
                   tabIndex={locked ? undefined : 0}
                   onClick={() => chooseSlot(slot)}
                   onKeyDown={(e) => e.key === "Enter" && chooseSlot(slot)}
                   className={`flex h-10 items-center gap-2 px-3 text-sm ${on ? "bg-red/10 outline-2 -outline-offset-2 outline-red" : ""} ${
+                    dropOk === true ? "outline-2 -outline-offset-2 outline-dashed outline-navy dark:outline-white" : ""
+                  } ${
                     locked ? "" : "cursor-pointer"
                   }`}
                 >
                   <span className="w-11 shrink-0 text-xs font-bold text-muted">
                     {SLOT_LABEL[slot]}
-                    {slot === "double" && <span className="ml-1 rounded bg-red px-1 text-[10px] text-white">×2</span>}
+                    {isDouble && (
+                      <span className="ml-1 rounded bg-navy px-1 text-[10px] text-white dark:bg-white dark:text-navy">×2</span>
+                    )}
                   </span>
                   {a ? (
                     <>
@@ -247,7 +371,13 @@ export function TeamBuilder({
                     <span className="text-down">No longer available: pick again</span>
                   ) : (
                     <span className="text-muted">
-                      {locked ? "Empty" : on ? "Now tap an asset in the list" : `Empty · tap to choose${slot === "double" ? ` (under ${doubleCap})` : ""}`}
+                      {locked
+                        ? "Empty"
+                        : on
+                          ? isDouble
+                            ? `Tap a driver under ${doubleCap}`
+                            : "Now tap an asset in the list"
+                          : `Empty · tap to choose${isDouble ? ` (under ${doubleCap})` : ""}`}
                     </span>
                   )}
                 </div>
@@ -384,13 +514,18 @@ export function TeamBuilder({
       {/* ───────── Asset list ───────── */}
       {!locked && (
         <section ref={listRef} className="scroll-mt-24 md:scroll-mt-14 rounded-lg border border-line bg-card">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+          <div
+            ref={listHeadRef}
+            className="sticky z-[5] rounded-t-lg border-b border-line bg-card"
+            style={{ top: barH }}
+          >
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             <div className="flex overflow-hidden rounded border border-line text-sm font-semibold">
               {(["driver", "constructor"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
-                  onClick={() => setTab(k)}
+                  onClick={() => jumpTo(k)}
                   className={`px-2 py-1 sm:px-3 ${tab === k ? "bg-navy text-white" : "text-muted"}`}
                 >
                   {k === "driver" ? "Drivers" : "Constructors"}
@@ -415,31 +550,48 @@ export function TeamBuilder({
               <option value="name">Name</option>
             </select>
           </div>
+          {/* Progress: always in view while picking. */}
+          <div className="flex items-center gap-x-3 border-t border-line px-3 py-1 text-xs">
+            <span className={driversIn === 5 ? "text-muted" : "font-semibold"}>Drivers {driversIn}/5</span>
+            <span className={constructorIn === 1 ? "text-muted" : "font-semibold"}>Constructor {constructorIn}/1</span>
+            <span className={`ml-auto ${penalty < 0 ? "font-semibold text-down" : "text-muted"}`}>
+              {penalty < 0 ? `Over by ${fmt(price - budget)} → −${Math.abs(penalty)} pts` : `${fmt(budget - price)} left`}
+            </span>
+          </div>
+          {active && (
+            <div className="flex items-center gap-2 border-t border-line bg-red/10 px-3 py-1.5 text-xs">
+              <span className="font-semibold">
+                {active === "double"
+                  ? picks.double
+                    ? `Choose new ×2 · your team swaps places, others replace ${name(picks.double)}`
+                    : `Choose your ×2 · a driver under ${doubleCap}`
+                  : `Choosing ${SLOT_LABEL[active]}`}
+              </span>
+              <button type="button" onClick={() => setActive(null)} className="ml-auto rounded border border-line bg-card px-2 py-0.5 font-semibold">
+                Cancel
+              </button>
+            </div>
+          )}
+          {error && <p className="border-t border-line px-3 py-1.5 text-xs font-semibold text-down lg:hidden">{error}</p>}
+          </div>
 
           {/* Every row is the same 5-column grid: each column is as wide as its content
               (ticker, 4-digit season, 3-digit last 3, price + move, button) and the space left
               over is shared equally between the columns. */}
           <div className="text-sm" role="table">
-            <div role="row" className={`${COLS} items-end py-1 text-xs font-semibold text-muted`}>
-              <span role="columnheader">{tab === "driver" ? "Driver" : "Constructor"}</span>
-              <span role="columnheader" className="text-right">Season</span>
-              <span role="columnheader" className="text-right leading-tight">Last 3 races</span>
-              <span role="columnheader" className="pr-[2.85rem] text-right">Price</span>
-              <span role="columnheader" aria-label="Add or remove" />
+            <div ref={driversRef}>
+              {drivers.length > 0 && <ColHead label="Driver" />}
+              <Group
+                title={`Not eligible for ×2 (${doubleCap} and over)`}
+                rows={drivers.filter((a) => !doubleEligible(a, doubleCap))}
+                {...groupProps}
+              />
+              <Group title="Eligible for ×2" rows={drivers.filter((a) => doubleEligible(a, doubleCap))} {...groupProps} />
             </div>
-            {tab === "driver" ? (
-              <>
-                <Group
-                  title={`Not eligible for ×2 (${doubleCap} and over)`}
-                  rows={list.filter((a) => a.price >= doubleCap)}
-                  inTeam={inTeam}
-                  onTap={tap}
-                />
-                <Group title="Eligible for ×2" rows={list.filter((a) => a.price < doubleCap)} inTeam={inTeam} onTap={tap} />
-              </>
-            ) : (
-              <Group rows={list} inTeam={inTeam} onTap={tap} />
-            )}
+            <div ref={constructorsRef}>
+              {teams.length > 0 && <ColHead label="Constructor" divider />}
+              <Group rows={teams} {...groupProps} />
+            </div>
           </div>
           {list.length === 0 && <p className="px-3 py-3 text-sm text-muted">Nothing matches “{query}”.</p>}
           <p className="border-t border-line px-3 py-1.5 text-[11px] text-muted">
@@ -456,16 +608,34 @@ export function TeamBuilder({
 const COLS =
   "grid grid-cols-[4.5rem_2.6rem_2.4rem_6rem_2rem] justify-between gap-x-1 px-3 sm:grid-cols-[minmax(0,17rem)_2.6rem_2.4rem_6rem_2rem]";
 
+function ColHead({ label, divider }: { label: string; divider?: boolean }) {
+  return (
+    <div role="row" className={`${COLS} items-end py-1 text-xs font-semibold text-muted ${divider ? "border-t-4 border-line pt-2" : ""}`}>
+      <span role="columnheader">{label}</span>
+      <span role="columnheader" className="text-right">Season</span>
+      <span role="columnheader" className="text-right leading-tight">Last 3 races</span>
+      <span role="columnheader" className="pr-[2.85rem] text-right">Price</span>
+      <span role="columnheader" aria-label="Add or remove" />
+    </div>
+  );
+}
+
 function Group({
   title,
   rows,
   inTeam,
   onTap,
+  choosingDouble,
+  canDouble,
+  dragProps,
 }: {
   title?: string;
   rows: TeamAsset[];
   inTeam: Set<AssetId>;
   onTap: (a: TeamAsset) => void;
+  choosingDouble: boolean;
+  canDouble: (a: TeamAsset) => boolean;
+  dragProps: (a: TeamAsset) => object;
 }) {
   if (rows.length === 0) return null;
   return (
@@ -477,14 +647,16 @@ function Group({
       )}
       {rows.map((a) => {
         const picked = inTeam.has(a.id);
+        const dim = choosingDouble && !canDouble(a);
         return (
           <div
             key={a.id}
             role="row"
             onClick={() => onTap(a)}
+            {...dragProps(a)}
             className={`${COLS} cursor-pointer items-center border-t border-line py-1.5 ${
               picked ? "bg-red/10 dark:bg-red/20" : "hover:bg-black/[.03] dark:hover:bg-white/[.04]"
-            }`}
+            } ${dim ? "opacity-40" : ""}`}
           >
             <span role="cell" className="flex min-w-0 items-center gap-2">
               <span className="h-6 w-1 shrink-0 rounded" style={{ background: a.colour }} />
@@ -520,18 +692,22 @@ function Group({
             <span role="cell">
               <button
                 type="button"
-                aria-label={picked ? `Remove ${a.ticker}` : `Add ${a.ticker}`}
+                aria-label={choosingDouble ? `Make ${a.ticker} ×2` : picked ? `Remove ${a.ticker}` : `Add ${a.ticker}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onTap(a);
                 }}
-                className={`grid h-8 w-8 place-items-center rounded text-lg font-bold leading-none ${
-                  picked
+                className={`grid h-8 w-8 place-items-center rounded font-bold leading-none ${
+                  choosingDouble ? "text-xs" : "text-lg"
+                } ${
+                  choosingDouble
+                    ? "bg-navy text-white dark:bg-white dark:text-navy"
+                    : picked
                     ? "border-2 border-navy bg-white text-navy dark:border-white dark:bg-transparent dark:text-white"
                     : "bg-navy text-white dark:bg-white dark:text-navy"
                 }`}
               >
-                {picked ? "×" : "+"}
+                {choosingDouble ? "×2" : picked ? "×" : "+"}
               </button>
             </span>
           </div>
