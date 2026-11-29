@@ -170,6 +170,12 @@ async function writePoints(db: Db, live: FftLive, raceId: number): Promise<numbe
   const consRows = await db.select({ id: constructors.id, fftId: constructors.fftId }).from(constructors);
   const stintBy = new Map(stintRows.map((s) => [s.fftId, s.id]));
   const consBy = new Map(consRows.map((c) => [c.fftId, c.id]));
+  // "updated" on the Points page means the numbers changed, not that the job ran:
+  // an unchanged row keeps its old time.
+  const changedAt = sql`case when ${assetPoints.breakdown} is distinct from excluded.breakdown
+    or ${assetPoints.total} is distinct from excluded.total
+    or ${assetPoints.isFinal} is distinct from excluded.is_final
+    then now() else ${assetPoints.updatedAt} end`;
   let n = 0;
   for (const a of [...live.drivers, ...live.constructors]) {
     if (!a.isActive) continue; // replaced or absent drivers are never written (as in the sheet)
@@ -189,7 +195,7 @@ async function writePoints(db: Db, live: FftLive, raceId: number): Promise<numbe
       await db
         .insert(assetPoints)
         .values({ raceId, stintId, ...values })
-        .onConflictDoUpdate({ target: [assetPoints.raceId, assetPoints.stintId], set: values, setWhere: eq(assetPoints.manual, false) });
+        .onConflictDoUpdate({ target: [assetPoints.raceId, assetPoints.stintId], set: { ...values, updatedAt: changedAt }, setWhere: eq(assetPoints.manual, false) });
     } else {
       const constructorId = consBy.get(a.id);
       if (!constructorId) continue;
@@ -198,7 +204,7 @@ async function writePoints(db: Db, live: FftLive, raceId: number): Promise<numbe
         .values({ raceId, constructorId, ...values })
         .onConflictDoUpdate({
           target: [assetPoints.raceId, assetPoints.constructorId],
-          set: values,
+          set: { ...values, updatedAt: changedAt },
           setWhere: eq(assetPoints.manual, false),
         });
     }

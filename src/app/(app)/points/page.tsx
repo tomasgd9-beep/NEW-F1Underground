@@ -4,7 +4,7 @@ import { RacePicker } from "@/components/race-picker";
 import { getLeague } from "@/lib/league";
 import { appUrl } from "@/lib/mail";
 import { getDb } from "@/db";
-import { assetPoints, races, seasons } from "@/db/schema";
+import { activityLog, assetPoints, races, seasons } from "@/db/schema";
 import { pointsForRace, scoredRaces } from "@/lib/points";
 import { requireMember } from "@/lib/session";
 import { PointsTable } from "./points-table";
@@ -59,6 +59,15 @@ export default async function PointsPage({ searchParams }: { searchParams: Promi
     .where(and(eq(assetPoints.raceId, chosen.id)))
     .orderBy(desc(assetPoints.updatedAt))
     .limit(1);
+  // Last successful pull from f1fantasytools, whether or not it changed anything.
+  const [{ checkedAt } = { checkedAt: null }] = await db
+    .select({ checkedAt: activityLog.at })
+    .from(activityLog)
+    .where(and(eq(activityLog.action, "sync"), eq(activityLog.result, "ok")))
+    .orderBy(desc(activityLog.at))
+    .limit(1);
+  const when = (d: Date) =>
+    d.toLocaleString("en-CA", { timeZone: "America/Toronto", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const [raceRow] = await db.select().from(races).where(eq(races.id, chosen.id));
   // The whole season in the picker: races to come and cancelled ones are shown, greyed.
   const allRaces = await db.select().from(races).where(eq(races.seasonId, season!.id)).orderBy(asc(races.round));
@@ -84,14 +93,8 @@ export default async function PointsPage({ searchParams }: { searchParams: Promi
         </span>
         {updatedAt && (
           <span className="text-xs text-muted" suppressHydrationWarning>
-            updated{" "}
-            {updatedAt.toLocaleString("en-CA", {
-              timeZone: "America/Toronto",
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}
+            updated {when(updatedAt)}
+            {chosen.results !== "final" && checkedAt && checkedAt > updatedAt && <> · checked {when(checkedAt)}</>}
           </span>
         )}
       </section>
