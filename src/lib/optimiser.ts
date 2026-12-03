@@ -129,10 +129,58 @@ export function fillPartial(
   return null;
 }
 
-/** Distinct random teams from the top expected teams, avoiding the ones players already picked. */
+/** How much of each asset a team holds: 2 for the ×2 driver, 1 for a regular pick. */
+export function teamShares(t: Team): Map<string, number> {
+  const m = new Map<string, number>();
+  const add = (id: string | null, n: number) => id && m.set(id, (m.get(id) ?? 0) + n);
+  add(t.x2, 2);
+  t.x1.forEach((id) => add(id, 1));
+  add(t.c, 1);
+  return m;
+}
+
+/** Picks two teams have in common, out of 7 (the ×2 counts twice). */
+export function sharedPicks(a: Team, b: Team): number {
+  const sb = teamShares(b);
+  let n = 0;
+  teamShares(a).forEach((v, id) => (n += Math.min(v, sb.get(id) ?? 0)));
+  return n;
+}
+
+/**
+ * Diff %: how different a team is from the others, as FPL Gameweek's "importance".
+ * For each asset, the team's share minus the others' average share; the sum of the
+ * gaps over 14 (two full teams' worth). 0 = same as everyone, 100 = nothing in common.
+ */
+export function diffPct(team: Team, others: Team[]): number {
+  if (!others.length) return 0;
+  const mine = teamShares(team);
+  const avg = new Map<string, number>();
+  for (const o of others) teamShares(o).forEach((v, id) => avg.set(id, (avg.get(id) ?? 0) + v / others.length));
+  let gap = 0;
+  new Set([...mine.keys(), ...avg.keys()]).forEach((id) => (gap += Math.abs((mine.get(id) ?? 0) - (avg.get(id) ?? 0))));
+  return (gap / 14) * 100;
+}
+
+export type RandomRule = {
+  /** Only the best this many teams by expected points (after skipping submitted teams). */
+  pool: number;
+  /** A random team shares at most this many of 7 picks with another random team (if possible). */
+  maxShared: number;
+  /** Draw among this many of the most different teams. */
+  drawFrom: number;
+};
+export const RANDOM_RULE: RandomRule = { pool: 20, maxShared: 4, drawFrom: 3 };
+
+/**
+ * Teams for players who picked nothing, one at a time: from the top 20 expected teams
+ * (never a copy of a team already in the league), skip any sharing more than 4 of 7 picks
+ * with a random team already given out, then draw among the 3 with the highest Diff %
+ * against every team set so far (the players' own and earlier random ones).
+ */
 export function randomTeams(
   count: number,
-  taken: Set<string>,
+  field: Team[],
   drivers: string[],
   constructors: string[],
   xp: Record<string, number>,
@@ -140,20 +188,37 @@ export function randomTeams(
   rng: () => number = Math.random,
   budget = 100,
   doubleCap = 20,
+  rule: RandomRule = RANDOM_RULE,
 ): Scored[] {
   if (count <= 0) return [];
+  const taken = new Set(field.map(teamKey));
   const pool: Scored[] = [];
   const seen = new Set<string>();
-  for (const r of bestFill({ x2: null, x1: [], c: null }, drivers, constructors, xp, price, 300, budget, doubleCap)) {
+  const size = Math.max(rule.pool, count);
+  for (const r of bestFill({ x2: null, x1: [], c: null }, drivers, constructors, xp, price, size + taken.size + 50, budget, doubleCap)) {
     const k = teamKey(r.team);
     if (seen.has(k) || taken.has(k)) continue;
     seen.add(k);
     pool.push(r);
-    if (pool.length >= Math.max(10, count)) break;
+    if (pool.length >= size) break;
   }
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+  const others = [...field];
+  const out: Scored[] = [];
+  while (out.length < count) {
+    const left = pool.filter((p) => !out.includes(p));
+    if (!left.length) break;
+    const apart = left.filter((p) => out.every((o) => sharedPicks(p.team, o.team) <= rule.maxShared));
+    const cands = (apart.length ? apart : left).map((p) => ({ p, d: diffPct(p.team, others) }));
+    // Shuffle first so equal Diff % (e.g. nobody else has a team yet) is a fair draw.
+    for (let i = cands.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [cands[i], cands[j]] = [cands[j], cands[i]];
+    }
+    cands.sort((a, b) => b.d - a.d);
+    const top = cands.slice(0, Math.max(1, rule.drawFrom));
+    const pick = top[Math.min(top.length - 1, Math.floor(rng() * top.length))].p;
+    out.push(pick);
+    others.push(pick.team);
   }
-  return pool.slice(0, count);
+  return out;
 }
