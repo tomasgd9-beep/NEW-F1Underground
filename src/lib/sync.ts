@@ -30,7 +30,7 @@ import {
 } from "@/lib/fft";
 import { logActivity } from "@/lib/league";
 import { budgetPenalty, constructorAssetId, driverId, parseAssetId } from "@/lib/lineup";
-import { fillPartial, randomTeams, teamKey, type Team } from "@/lib/optimiser";
+import { fillPartial, randomTeams, type Team } from "@/lib/optimiser";
 import { applyFloor, formulaPrice, round2 } from "@/lib/pricing";
 import { currentRace, teamAssets, type Race } from "@/lib/team";
 
@@ -240,7 +240,7 @@ export type LockSummary = {
 };
 
 /**
- * At the deadline: fill partial teams, give empty ones a random top team,
+ * At the deadline: fill partial teams, give empty ones a random top team (see randomTeams),
  * record each team's frozen price and penalty, freeze prices, mark locked.
  * `xpByFft` are expected points keyed by f1fantasytools id ("RED_VER", "RED").
  */
@@ -337,7 +337,6 @@ async function fillAndFreeze(
     };
     const teams = eligible.map((m) => ({ playerId: m.id, team: toTeam(byPlayer.get(m.id)) }));
     const filled = (t: Team) => (t.x2 ? 1 : 0) + t.x1.length + (t.c ? 1 : 0);
-    const taken = new Set(teams.filter((t) => filled(t.team) === 6).map((t) => teamKey(t.team)));
 
     let kept = 0, autoFilled = 0;
     const empties: typeof teams = [];
@@ -356,7 +355,8 @@ async function fillAndFreeze(
         } else empties.push(t);
       }
     }
-    const randoms = randomTeams(empties.length, taken, D, C, xp, price, opts.rng, budget, cap);
+    // Random teams are measured against every team already set (own and auto-filled).
+    const randoms = randomTeams(empties.length, results.map((r) => r.team), D, C, xp, price, opts.rng, budget, cap);
     empties.forEach((t, i) => {
       if (randoms[i]) results.push({ playerId: t.playerId, team: randoms[i].team, origin: "random" });
     });
