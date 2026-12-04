@@ -26,6 +26,14 @@ function fixture(): FftLive {
   return live;
 }
 
+/** Expected points for every driver and team in the fixture (5 each), with overrides. */
+function fullXp(over: Record<string, number> = {}, drop: string[] = []): Record<string, number> {
+  const live = fixture();
+  const xp: Record<string, number> = {};
+  for (const a of [...live.drivers, ...live.constructors]) if (a.isActive && !drop.includes(a.id)) xp[a.id] = 5;
+  return { ...xp, ...over };
+}
+
 const PRICES = `VER\t28.8\nANT\t27.5\nLAW\t11.1\nBOR\t5.8\nHUL\t7.8\nGAS\t9.0\nCOL\t7.6\nMER\t34\nRED\t33.3\nALP\t18.2\nAUD\t11.6\nXYZ\t1`;
 
 let db: Db;
@@ -162,7 +170,7 @@ describe("locking at the deadline", () => {
   it("keeps full teams, fills partial ones and gives empty ones a random top team", async () => {
     const { vegas, users } = await setup();
     const after = new Date("2026-11-21T04:05:00Z");
-    const res = await lockRace(db, vegas, { RED_VER: 30, MER_ANT: 25, MER: 70 }, { now: after, rng: () => 0.5 });
+    const res = await lockRace(db, vegas, fullXp({ RED_VER: 30, MER_ANT: 25, MER: 70 }), { now: after, rng: () => 0.5 });
     expect(res?.leagues[0]).toMatchObject({ kept: 1, autoFilled: 1, random: 2 });
 
     const all = await db.select().from(s.picks);
@@ -191,6 +199,27 @@ describe("locking at the deadline", () => {
     expect(locked.lockedAt).not.toBeNull();
     const prices = await db.select().from(s.assetPrices).where(eq(s.assetPrices.raceId, vegas.id));
     expect(prices.every((p) => p.frozenAt)).toBe(true);
+  });
+
+  it("never fills a team with a driver or team f1fantasytools doesn't project", async () => {
+    const { vegas, ids } = await setup();
+    // VER missing from the projections: not racing this weekend. ANT is the obvious pick otherwise.
+    const res = await lockRace(db, vegas, fullXp({ MER_ANT: 40, MER: 70 }, ["RED_VER"]), {
+      now: new Date("2026-11-21T04:05:00Z"),
+      rng: () => 0.5,
+    });
+    expect(res?.leagues[0].random).toBe(2);
+    const filled = (await db.select().from(s.picks)).filter((p) => p.origin !== "manual");
+    const used = filled.flatMap((p) => [p.doubleStintId, p.driver1StintId, p.driver2StintId, p.driver3StintId, p.driver4StintId]);
+    const num = (id: string) => Number(id.slice(1));
+    expect(used).not.toContain(num(ids.VER));
+    expect(used).toContain(num(ids.ANT));
+  });
+
+  it("ignores a simulation too partial to build a team from", async () => {
+    const { vegas } = await setup();
+    const res = await lockRace(db, vegas, { RED_VER: 30 }, { now: new Date("2026-11-21T04:05:00Z"), rng: () => 0.5 });
+    expect(res?.leagues[0]).toMatchObject({ kept: 1, autoFilled: 1, random: 2 });
   });
 
   it("does nothing before the deadline, and only once", async () => {
@@ -255,7 +284,7 @@ describe("a full job run", () => {
     await syncFromFft(db, fixture());
     const vegas = (await currentRace(db))!;
     await importPrices(db, vegas, PRICES);
-    const res = await runJob(db, fixture(), async () => ({ name: "Post-FP3", xp: { RED_VER: 30 } }), new Date("2026-11-21T04:05:00Z"));
+    const res = await runJob(db, fixture(), async () => ({ name: "Post-FP3", xp: fullXp({ RED_VER: 30 }) }), new Date("2026-11-21T04:05:00Z"));
     expect(res.lock?.xpSource).toBe("f1fantasytools Post-FP3 (read at the lock)");
   });
 });

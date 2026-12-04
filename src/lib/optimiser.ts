@@ -170,12 +170,13 @@ export type RandomRule = {
   /** Draw among this many of the most different teams. */
   drawFrom: number;
 };
-export const RANDOM_RULE: RandomRule = { pool: 20, maxShared: 4, drawFrom: 3 };
+export const RANDOM_RULE: RandomRule = { pool: 50, maxShared: 4, drawFrom: 3 };
 
 /**
- * Teams for players who picked nothing, one at a time: from the top 20 expected teams
+ * Teams for players who picked nothing, one at a time: from the top 50 expected teams
  * (never a copy of a team already in the league), skip any sharing more than 4 of 7 picks
- * with a random team already given out, then draw among the 3 with the highest Diff %
+ * with a random team already given out (when none is left, keep only the teams sharing the
+ * fewest), then draw among the 3 with the highest Diff %
  * against every team set so far (the players' own and earlier random ones).
  */
 export function randomTeams(
@@ -207,8 +208,13 @@ export function randomTeams(
   while (out.length < count) {
     const left = pool.filter((p) => !out.includes(p));
     if (!left.length) break;
-    const apart = left.filter((p) => out.every((o) => sharedPicks(p.team, o.team) <= rule.maxShared));
-    const cands = (apart.length ? apart : left).map((p) => ({ p, d: diffPct(p.team, others) }));
+    // Most picks shared with any random team already given out (0 for the first one).
+    const closest = (p: Scored) => out.reduce((m, o) => Math.max(m, sharedPicks(p.team, o.team)), 0);
+    const near = new Map(left.map((p) => [p, closest(p)]));
+    // Keep teams within the limit; if none are, keep only the least similar ones (5 of 7 before 6 of 7).
+    const fewest = Math.min(...near.values());
+    const apart = left.filter((p) => near.get(p)! <= Math.max(rule.maxShared, fewest));
+    const cands = apart.map((p) => ({ p, d: diffPct(p.team, others) }));
     // Shuffle first so equal Diff % (e.g. nobody else has a team yet) is a fair draw.
     for (let i = cands.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
