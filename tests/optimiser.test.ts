@@ -43,16 +43,16 @@ describe("Diff %", () => {
 });
 
 describe("random teams", () => {
-  const top20 = new Set(
-    bestFill({ x2: null, x1: [], c: null }, D, C, XP, PRICE, 40).map((s) => teamKey(s.team)).slice(0, 20),
+  const top50 = new Set(
+    bestFill({ x2: null, x1: [], c: null }, D, C, XP, PRICE, 80).map((s) => teamKey(s.team)).slice(0, 50),
   );
 
-  it("come from the top 20, never copy a team, and share at most 4 of 7 picks with each other", () => {
+  it("come from the top 50, never copy a team, and share at most 4 of 7 picks with each other", () => {
     for (let seed = 1; seed <= 30; seed++) {
       const r = randomTeams(3, FIELD, D, C, XP, PRICE, seeded(seed));
       expect(r).toHaveLength(3);
       for (const t of r) {
-        expect(top20.has(teamKey(t.team))).toBe(true);
+        expect(top50.has(teamKey(t.team))).toBe(true);
         expect(FIELD.map(teamKey)).not.toContain(teamKey(t.team));
         expect(t.cost).toBeLessThanOrEqual(100);
       }
@@ -60,8 +60,8 @@ describe("random teams", () => {
     }
   });
 
-  it("are more different from the league than the average top-20 team", () => {
-    const pool = bestFill({ x2: null, x1: [], c: null }, D, C, XP, PRICE, 20);
+  it("are more different from the league than the average top-50 team", () => {
+    const pool = bestFill({ x2: null, x1: [], c: null }, D, C, XP, PRICE, 50);
     const avg = pool.reduce((s, p) => s + diffPct(p.team, FIELD), 0) / pool.length;
     const first = randomTeams(1, FIELD, D, C, XP, PRICE, seeded(7))[0];
     expect(diffPct(first.team, FIELD)).toBeGreaterThan(avg);
@@ -72,5 +72,19 @@ describe("random teams", () => {
     const r = randomTeams(5, [best], D, C, XP, PRICE, seeded(3));
     expect(r.map((t) => teamKey(t.team))).not.toContain(teamKey(best));
     expect(randomTeams(2, [], D, C, XP, PRICE, seeded(3))).toHaveLength(2);
+  });
+});
+
+describe("random teams when nobody picked", () => {
+  it("gives all 11 players a top-50 team, no copies, and keeps them apart", () => {
+    const top50 = new Set(
+      bestFill({ x2: null, x1: [], c: null }, D, C, XP, PRICE, 80).map((s) => teamKey(s.team)).slice(0, 50),
+    );
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = randomTeams(11, [], D, C, XP, PRICE, seeded(seed));
+      expect(r).toHaveLength(11);
+      expect(new Set(r.map((t) => teamKey(t.team))).size).toBe(11);
+      for (const t of r) expect(top50.has(teamKey(t.team))).toBe(true);
+    }
   });
 });

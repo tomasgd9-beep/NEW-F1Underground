@@ -170,10 +170,10 @@ export type RandomRule = {
   /** Draw among this many of the most different teams. */
   drawFrom: number;
 };
-export const RANDOM_RULE: RandomRule = { pool: 20, maxShared: 4, drawFrom: 3 };
+export const RANDOM_RULE: RandomRule = { pool: 50, maxShared: 4, drawFrom: 3 };
 
 /**
- * Teams for players who picked nothing, one at a time: from the top 20 expected teams
+ * Teams for players who picked nothing, one at a time: from the top 50 expected teams
  * (never a copy of a team already in the league), skip any sharing more than 4 of 7 picks
  * with a random team already given out, then draw among the 3 with the highest Diff %
  * against every team set so far (the players' own and earlier random ones).
