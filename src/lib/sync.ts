@@ -296,14 +296,27 @@ async function fillAndFreeze(
   }
   const xp: Record<string, number> = {};
   const price: Record<string, number> = {};
+  // With expected points, a driver or team f1fantasytools doesn't project isn't racing this
+  // weekend: it scores 0 and is never used to fill a team. Without them, season points stand in.
+  const inSim = (id: string) => {
+    const f = fftOf.get(id);
+    return !xpByFft || (!!f && f in xpByFft);
+  };
+  // Guard against a broken or partial simulation: if it leaves too few to build a team,
+  // nobody is taken out (unprojected ones still score 0).
+  const racing = assets.filter((a) => !a.out);
+  const enough =
+    racing.filter((a) => a.kind === "driver" && inSim(a.id)).length >= 5 &&
+    racing.some((a) => a.kind === "constructor" && inSim(a.id));
+  const projected = (id: string) => !enough || inSim(id);
   for (const a of assets) {
     const f = fftOf.get(a.id);
-    xp[a.id] = xpByFft && f && f in xpByFft ? xpByFft[f] : a.season;
+    xp[a.id] = xpByFft ? (f && f in xpByFft ? xpByFft[f] : 0) : a.season;
     price[a.id] = a.price;
   }
   // Fills only use assets that are racing; a saved pick of one that isn't stays and scores 0.
-  const D = assets.filter((a) => a.kind === "driver" && !a.out).map((a) => a.id);
-  const C = assets.filter((a) => a.kind === "constructor" && !a.out).map((a) => a.id);
+  const D = assets.filter((a) => a.kind === "driver" && !a.out && projected(a.id)).map((a) => a.id);
+  const C = assets.filter((a) => a.kind === "constructor" && !a.out && projected(a.id)).map((a) => a.id);
   const valid = new Set(assets.map((a) => a.id));
 
   const xpSource = xpByFft ? (opts.xpSource ?? "f1fantasytools expected points") : "season points (no expected points)";

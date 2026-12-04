@@ -87,4 +87,13 @@ describe("random teams when nobody picked", () => {
       for (const t of r) expect(top50.has(teamKey(t.team))).toBe(true);
     }
   });
+
+  it("when nothing is within 4 of 7, takes the least similar team: no 6-of-7 copies even with 11", () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = randomTeams(11, [], D, C, XP, PRICE, seeded(seed));
+      let six = 0;
+      for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (sharedPicks(r[i].team, r[j].team) >= 6) six++;
+      expect(six).toBe(0);
+    }
+  });
 });
