@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LeagueData, LeagueRace } from "@/lib/league-data";
-import { heat, orderPicks, rankHistory, shareRanks, standings, teamScore, type StandingRow } from "@/lib/standings";
+import { doubleMult, heat, orderPicks, rankHistory, shareRanks, standings, teamScore, type StandingRow } from "@/lib/standings";
 import { SeasonGraph } from "./season-graph";
 import { LeagueHeader } from "@/components/league-header";
 import { RacePicker } from "@/components/race-picker";
@@ -239,7 +239,7 @@ function RaceView({
         <ul className="divide-y divide-line">
           {rows.map((r, i) => {
             const team = r.team!;
-            const chips = orderPicks(team.picks, pts).map((p) => ({ ...p, a: data.assets[p.assetId] }));
+            const chips = orderPicks(team.picks, pts, team.triple).map((p) => ({ ...p, a: data.assets[p.assetId] }));
             const me = r.pid === data.meId;
             return (
               <li
@@ -296,7 +296,7 @@ function RaceView({
                         >
                           <span className="flex items-center gap-0.5 text-xs font-bold">
                             {c.a?.ticker ?? "?"}
-                            {c.slot === "x2" && <span className="text-[9px] font-bold text-red">×2</span>}
+                            {c.slot === "x2" && <span className="text-[9px] font-bold text-red">×{c.mult}</span>}
                           </span>
                           <span className={`text-xs tabular-nums ${neg(c.v)}`}>{f(c.v)}</span>
                         </button>
@@ -366,8 +366,9 @@ function ChipDetail({
   }, []);
   const a = data.assets[assetId];
   const parts = data.parts[raceId]?.[assetId] ?? {};
-  const isX2 = data.teams[raceId]?.[playerId]?.picks.some((p) => p.assetId === assetId && p.slot === "x2");
-  const m = isX2 ? 2 : 1;
+  const owner = data.teams[raceId]?.[playerId];
+  const isX2 = owner?.picks.some((p) => p.assetId === assetId && p.slot === "x2");
+  const m = isX2 ? doubleMult(owner) : 1;
   const st = data.stats[a?.statKey ?? ""] ?? { season: 0, last3: 0 };
   const line = (label: string, v: number | undefined) =>
     v == null ? null : (
@@ -381,7 +382,7 @@ function ChipDetail({
         <span className="h-4 w-1 rounded" style={{ background: a?.colour }} />
         <b>{a?.ticker}</b>
         <span className="truncate text-muted">{a?.kind === "driver" ? `${a.name} · ${a.team}` : a?.name}</span>
-        {isX2 && <span className="rounded bg-red px-1 text-[10px] font-bold text-white">×2 applied</span>}
+        {isX2 && <span className="rounded bg-red px-1 text-[10px] font-bold text-white">×{m} applied</span>}
         {pos.pinned && (
           <button type="button" onClick={onClose} className="ml-auto px-1 text-muted" aria-label="Close">
             ✕

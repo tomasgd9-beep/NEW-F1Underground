@@ -26,7 +26,7 @@ export type LeagueAsset = {
   statKey: string;
 };
 export type LeagueData = {
-  season: { id: number; year: number };
+  season: { id: number; year: number; chips: boolean };
   seasons: { id: number; year: number }[];
   races: LeagueRace[];
   players: { id: number; name: string; joinedRaceId: number | null }[];
@@ -51,7 +51,7 @@ export async function loadLeague(
 ): Promise<LeagueData | null> {
   // Only seasons that have races on the site (earlier years lived in other spreadsheets).
   const allSeasons = await db
-    .selectDistinct({ id: seasons.id, year: seasons.year })
+    .selectDistinct({ id: seasons.id, year: seasons.year, chips: seasons.chips })
     .from(seasons)
     .innerJoin(races, eq(races.seasonId, seasons.id))
     .orderBy(asc(seasons.year));
@@ -93,7 +93,13 @@ export async function loadLeague(
       (submitted[p.raceId] ??= []).push(p.playerId);
       continue;
     }
-    const team: RaceTeam = { picks: [], penalty: p.penalty ?? 0, origin: p.origin, adjust: p.scoreAdjust ?? 0 };
+    const team: RaceTeam = {
+      picks: [],
+      penalty: p.penalty ?? 0,
+      origin: p.origin,
+      adjust: p.scoreAdjust ?? 0,
+      ...(p.triple ? { triple: true } : {}),
+    };
     if (p.doubleStintId) team.picks.push({ assetId: `s${p.doubleStintId}`, slot: "x2" });
     for (const d of [p.driver1StintId, p.driver2StintId, p.driver3StintId, p.driver4StintId]) {
       if (d) team.picks.push({ assetId: `s${d}`, slot: "d" });
@@ -162,7 +168,7 @@ export async function loadLeague(
 
   return {
     season,
-    seasons: allSeasons,
+    seasons: allSeasons.map(({ id, year }) => ({ id, year })),
     races: shown.map((r) => ({
       id: r.id,
       label: r.label,

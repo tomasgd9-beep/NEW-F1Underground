@@ -139,3 +139,44 @@ describe("saving a team", () => {
     await expect(savePicks(db, stranger.id, ids.r2, {})).rejects.toThrow(/members/);
   });
 });
+
+describe("the ×3 chip", () => {
+  /** Six rivals score 200 at R1 and the signed-in player 0: they're 7th and 200 behind, so they hold a chip. */
+  async function withChip() {
+    await seed(day);
+    await db.update(s.races).set({ lockedAt: new Date(Date.now() - 7 * day) }).where(eq(s.races.id, ids.r1));
+    const me = (await getPlayerForUser(db, userId))!;
+    const rivals = await db
+      .insert(s.players)
+      .values(["A", "B", "C", "D", "E", "F"].map((n) => ({ leagueId: me.leagueId, displayName: n })))
+      .returning();
+    await db.insert(s.picks).values([
+      ...rivals.map((r) => ({ playerId: r.id, raceId: ids.r1, scoreAdjust: 200 })),
+      { playerId: me.id, raceId: ids.r1 },
+    ]);
+    return me;
+  }
+  const team = () => ({ double: `s${ids.lawNow}`, d1: `s${ids.ver}` });
+
+  it("saves the chip for a player who holds one", async () => {
+    const me = await withChip();
+    await savePicks(db, userId, ids.r2, team(), new Date(), true);
+    expect((await myPicks(db, me.id, ids.r2))?.triple).toBe(true);
+    // Saving again without it switches it off.
+    await savePicks(db, userId, ids.r2, team());
+    expect((await myPicks(db, me.id, ids.r2))?.triple).toBe(false);
+  });
+
+  it("refuses it without a chip, without a ×2 driver, or in a season without chips", async () => {
+    await seed(day);
+    await expect(savePicks(db, userId, ids.r2, team(), new Date(), true)).rejects.toThrow(/don't have/);
+    db = await testDb();
+    const u = await makeUser(db, "u@example.com", "U");
+    userId = u.id;
+    await ensureBootstrapCommissioner(db, u, ["u@example.com"]);
+    await withChip();
+    await expect(savePicks(db, userId, ids.r2, { d1: `s${ids.ver}` }, new Date(), true)).rejects.toThrow(/×2 driver/);
+    await db.update(s.seasons).set({ chips: false });
+    await expect(savePicks(db, userId, ids.r2, team(), new Date(), true)).rejects.toThrow(/don't have/);
+  });
+});

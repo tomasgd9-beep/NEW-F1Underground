@@ -10,6 +10,7 @@ import { logActivity } from "@/lib/league";
 import { loadLeague } from "@/lib/league-data";
 import { appUrl, escapeHtml, sendMail } from "@/lib/mail";
 import { alreadySent, claim, deliver, ordinal, recipients, type Recipient } from "@/lib/notify";
+import { chipStatesFromLeague } from "@/lib/chips";
 import { buildRecap, lockTime, type Recap } from "@/lib/recap";
 import { shareImage } from "@/lib/share-images";
 import { unsubscribeParts } from "@/lib/email-prefs";
@@ -24,6 +25,13 @@ export type RecapExtras = {
   author: string;
   /** Drivers too expensive to be ×2 at the next race. */
   noX2: string[];
+  /** ×3 chips going into the next race (seasons with chips only). */
+  chips?: {
+    /** Who earned one from this race's standings. */
+    earned: string[];
+    /** Each player's chip: holding (can play) or frozen (in the top 5). */
+    byPlayer: Record<number, "holding" | "frozen">;
+  };
 };
 
 /** Everything the email needs, from the database. Null if the race isn't locked or has no teams. */
@@ -53,8 +61,35 @@ export async function loadRecap(db: Db, leagueId: number, raceId: number) {
         .orderBy(desc(assetPrices.finalPrice))
     ).map((r) => r.ticker);
   }
+  let chips: RecapExtras["chips"];
+  if (data.season.chips && recap.next) {
+    const st = chipStatesFromLeague(data, recap.next.id);
+    const name = (id: number) => data.players.find((p) => p.id === id)?.name ?? "?";
+    chips = {
+      earned: Object.entries(st)
+        .filter(([, c]) => c.grantedAfter.includes(raceId))
+        .map(([pid]) => name(Number(pid)))
+        .sort(),
+      byPlayer: Object.fromEntries(
+        Object.entries(st)
+          .filter(([, c]) => c.holding)
+          .map(([pid, c]) => [Number(pid), c.frozen ? "frozen" : "holding"]),
+      ),
+    };
+  }
   const [league] = await db.select({ name: leagues.name }).from(leagues).where(eq(leagues.id, leagueId));
-  return { recap, noX2, leagueName: league?.name ?? "F1 Underground" };
+  return { recap, noX2, chips, leagueName: league?.name ?? "F1 Underground" };
+}
+
+/** The ×3 chip lines of the "Next" box: the reader's own chip first, then who earned one. */
+function chipLines(x: RecapExtras, me: { playerId: number } | null): string[] {
+  if (!x.chips) return [];
+  const out: string[] = [];
+  const mine = me ? x.chips.byPlayer[me.playerId] : undefined;
+  if (mine === "holding") out.push("You have a ×3 chip: switch it on in My team before the lock to make your ×2 count three times.");
+  if (mine === "frozen") out.push("Your ×3 chip is frozen while you're in the top 5.");
+  if (x.chips.earned.length) out.push(`Earned a ×3 chip this race: ${x.chips.earned.join(", ")}.`);
+  return out;
 }
 
 export function recapSubject(recap: Recap) {
@@ -99,7 +134,7 @@ export function recapEmail(recap: Recap, x: RecapExtras, me: { name: string; pla
   for (const r of recap.raceRows) {
     t.push(
       `${r.rank}. ${r.name} ${fmt(r.total)}${r.origin === "random" ? " (random)" : ""}${r.penalty < 0 ? ` (penalty ${fmt(r.penalty)})` : ""}: ` +
-        r.chips.map((c) => `${c.ticker}${c.slot === "x2" ? "×2" : ""} ${fmt(c.v)}`).join(", "),
+        r.chips.map((c) => `${c.ticker}${c.slot === "x2" ? `×${c.mult ?? 2}` : ""} ${fmt(c.v)}`).join(", "),
     );
   }
   t.push("", "SEASON");
@@ -111,6 +146,7 @@ export function recapEmail(recap: Recap, x: RecapExtras, me: { name: string; pla
     t.push("", `NEXT: ${recap.next.label} · ${recap.next.name}${recap.next.isSprint ? " · sprint weekend" : ""}`);
     if (recap.next.deadline) t.push(`Teams lock ${lockTime(recap.next.deadline)}${recap.next.isSprint ? " (before the sprint)" : ""}.`);
     if (x.noX2.length) t.push(`Can't be ×2 (20M or more): ${x.noX2.join(", ")}.`);
+    for (const line of chipLines(x, me)) t.push(line);
     t.push(`Build your team: ${url}/team`);
   }
   t.push("", `Everything on the League page: ${url}/league`);
@@ -165,7 +201,7 @@ export function recapEmail(recap: Recap, x: RecapExtras, me: { name: string; pla
     const picks = r.chips
       .map(
         (c) =>
-          `<span style="white-space:nowrap;border-left:3px solid ${c.colour};padding:0 4px;margin-right:2px"><b>${esc(c.ticker)}</b>${c.slot === "x2" ? `<b style="color:#e10600;font-size:10px">×2</b>` : ""} <span style="${red(c.v)}">${fmt(c.v)}</span></span>`,
+          `<span style="white-space:nowrap;border-left:3px solid ${c.colour};padding:0 4px;margin-right:2px"><b>${esc(c.ticker)}</b>${c.slot === "x2" ? `<b style="color:#e10600;font-size:10px">×${c.mult ?? 2}</b>` : ""} <span style="${red(c.v)}">${fmt(c.v)}</span></span>`,
       )
       .join(" ");
     const tag =
@@ -205,6 +241,9 @@ export function recapEmail(recap: Recap, x: RecapExtras, me: { name: string; pla
         `<div style="font-weight:700;font-size:16px">Next: ${esc(n.label)} · ${esc(n.name)}${n.isSprint ? " · sprint weekend" : ""}</div>` +
         (n.deadline ? `<div style="opacity:.8">Teams lock <b>${esc(lockTime(n.deadline))}</b>${n.isSprint ? " (before the sprint)" : ""}</div>` : "") +
         (x.noX2.length ? `<div style="opacity:.8">Can't be ×2 (20M or more): ${esc(x.noX2.join(", "))}</div>` : "") +
+        chipLines(x, me)
+          .map((l, i) => `<div style="${i === 0 && me && x.chips?.byPlayer[me.playerId] === "holding" ? "font-weight:700;color:#ffd166" : "opacity:.8"}">${esc(l)}</div>`)
+          .join("") +
         `<a href="${url}/team" style="display:inline-block;margin-top:8px;background:#e10600;color:#fff;text-decoration:none;font-weight:700;padding:6px 12px;border-radius:4px">Build my team</a></div>`,
     );
   }

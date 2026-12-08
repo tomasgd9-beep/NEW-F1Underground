@@ -1,4 +1,5 @@
 import { getDb } from "@/db";
+import { CHIP_GAP, CHIP_MAX, CHIP_TOP, chipStatusFor } from "@/lib/chips";
 import { requireMember } from "@/lib/session";
 import { currentRace, isLocked, myPicks, rowToPicks, teamAssets } from "@/lib/team";
 import { TeamBuilder } from "./team-builder";
@@ -16,7 +17,11 @@ export default async function TeamPage() {
       </section>
     );
   }
-  const [assets, row] = await Promise.all([teamAssets(db, race), myPicks(db, v.player.id, race.id)]);
+  const [assets, row, chip] = await Promise.all([
+    teamAssets(db, race),
+    myPicks(db, v.player.id, race.id),
+    chipStatusFor(db, v.player.leagueId, v.player.id, race),
+  ]);
 
   return (
     <TeamBuilder
@@ -34,6 +39,18 @@ export default async function TeamPage() {
       initialPicks={rowToPicks(row)}
       savedAt={row?.savedAt.toISOString() ?? null}
       origin={row?.origin ?? null}
+      chip={
+        chip && {
+          holding: chip.holding,
+          frozen: chip.frozen,
+          used: chip.used,
+          rank: chip.rank,
+          max: CHIP_MAX,
+          gap: CHIP_GAP,
+          top: CHIP_TOP,
+        }
+      }
+      initialTriple={!!row?.triple}
     />
   );
 }

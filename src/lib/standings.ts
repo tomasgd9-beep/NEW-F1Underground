@@ -8,20 +8,26 @@ export type RaceTeam = {
   origin: "manual" | "random" | "auto_filled";
   /** Spreadsheet correction on imported races (see picks.scoreAdjust). */
   adjust?: number;
+  /** ×3 chip played: the ×2 driver counts three times instead of twice. */
+  triple?: boolean;
 };
+
+/** How many times the ×2 slot counts: 3 with the ×3 chip, else 2. */
+export const doubleMult = (team: Pick<RaceTeam, "triple"> | undefined) => (team?.triple ? 3 : 2);
 
 /** points[raceId][assetId] = that asset's total for the race (null = no points yet). */
 export type PointsMap = Record<number, Record<string, number | null>>;
 
-/** A team's score for one race: ×2 driver doubled, plus the (negative) budget penalty. */
+/** A team's score for one race: ×2 driver doubled (tripled with the ×3 chip), plus the (negative) budget penalty. */
 export function teamScore(team: RaceTeam, pts: Record<string, number | null> | undefined): { total: number; x2: number } {
   let total = 0;
   let x2 = 0;
+  const m = doubleMult(team);
   for (const p of team.picks) {
     const v = pts?.[p.assetId] ?? 0;
     if (p.slot === "x2") {
-      total += 2 * v;
-      x2 = 2 * v;
+      total += m * v;
+      x2 = m * v;
     } else total += v;
   }
   return { total: total + team.penalty + (team.adjust ?? 0), x2 };
@@ -118,14 +124,19 @@ export function heat(value: number, min: number, max: number): string {
 
 /**
  * A team's picks in display order: the ×2 driver first, then the other drivers from
- * most to fewest points, then the constructor. `v` is the points as scored (×2 doubled).
+ * most to fewest points, then the constructor. `v` is the points as scored (×2 doubled,
+ * or tripled with the ×3 chip); `mult` is how many times the pick counted.
  */
 export function orderPicks(
   picks: TeamPick[],
   pts: Record<string, number | null> | undefined,
-): (TeamPick & { v: number })[] {
+  triple = false,
+): (TeamPick & { v: number; mult: number })[] {
   const rank: Record<Slot, number> = { x2: 0, d: 1, c: 2 };
   return picks
-    .map((p) => ({ ...p, v: (pts?.[p.assetId] ?? 0) * (p.slot === "x2" ? 2 : 1) }))
+    .map((p) => {
+      const mult = p.slot === "x2" ? (triple ? 3 : 2) : 1;
+      return { ...p, mult, v: (pts?.[p.assetId] ?? 0) * mult };
+    })
     .sort((a, b) => rank[a.slot] - rank[b.slot] || b.v - a.v || a.assetId.localeCompare(b.assetId));
 }
