@@ -4,7 +4,15 @@
 import type { LeagueData, LeagueRace } from "@/lib/league-data";
 import { orderPicks, shareRanks, standings, teamScore, type StandingRow } from "@/lib/standings";
 
-export type RecapChip = { assetId: string; ticker: string; colour: string; slot: "x2" | "d" | "c"; v: number };
+export type RecapChip = {
+  assetId: string;
+  ticker: string;
+  colour: string;
+  slot: "x2" | "d" | "c";
+  v: number;
+  /** How many times it counted: 2 for ×2, 3 with the ×3 chip, 1 otherwise. */
+  mult?: number;
+};
 export type RecapRaceRow = {
   rank: number;
   playerId: number;
@@ -59,9 +67,9 @@ export function buildRecap(data: LeagueData, raceId: number): Recap | null {
         total: teamScore(team, pts).total,
         origin: team.origin,
         penalty: team.penalty,
-        chips: orderPicks(team.picks, pts).map((p) => {
+        chips: orderPicks(team.picks, pts, team.triple).map((p) => {
           const a = data.assets[p.assetId];
-          return { assetId: p.assetId, ticker: a?.ticker ?? "?", colour: a?.colour ?? "#888888", slot: p.slot, v: p.v };
+          return { assetId: p.assetId, ticker: a?.ticker ?? "?", colour: a?.colour ?? "#888888", slot: p.slot, v: p.v, mult: p.mult };
         }),
       };
     })
@@ -79,7 +87,7 @@ export function buildRecap(data: LeagueData, raceId: number): Recap | null {
   const allChips = raceRows.flatMap((r) => r.chips.map((c) => ({ ...c, player: r.name })));
   const holdersOf = (assetId: string, slot?: string) =>
     allChips.filter((c) => c.assetId === assetId && (!slot || c.slot === slot)).map((c) => c.player);
-  const chipLabel = (c: RecapChip) => `${c.ticker}${c.slot === "x2" ? " ×2" : ""} · ${fmt(c.v)}`;
+  const chipLabel = (c: RecapChip) => `${c.ticker}${c.slot === "x2" ? ` ×${c.mult ?? 2}` : ""} · ${fmt(c.v)}`;
 
   if (allChips.length) {
     const best = allChips.reduce((a, b) => (b.v > a.v ? b : a));

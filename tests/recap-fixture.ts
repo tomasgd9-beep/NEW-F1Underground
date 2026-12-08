@@ -53,7 +53,7 @@ export function vegasLike(): LeagueData {
   const r1 = [100, 120, 300, 80, 150, 200, 260, 330];
   const r2 = [90, 150, 280, 100, 160, 260, 240, 300];
   return {
-    season: { id: 1, year: 2026 },
+    season: { id: 1, year: 2026, chips: false },
     seasons: [{ id: 1, year: 2026 }],
     races,
     players,

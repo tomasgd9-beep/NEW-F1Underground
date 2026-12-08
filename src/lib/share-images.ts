@@ -106,7 +106,7 @@ function chip(c: RecapChip, width: number) {
     box(
       { alignItems: "center", fontWeight: 700 },
       c.ticker,
-      c.slot === "x2" ? text({ color: C.red, fontSize: 10, marginLeft: 2 }, "×2") : null,
+      c.slot === "x2" ? text({ color: C.red, fontSize: 10, marginLeft: 2 }, `×${c.mult ?? 2}`) : null,
     ),
     text({ color: c.v < 0 ? C.down : C.ink }, fmt(c.v)),
   );

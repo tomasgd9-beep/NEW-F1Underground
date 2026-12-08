@@ -40,6 +40,17 @@ function ago(iso: string, now: number) {
   return new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Toronto", month: "short", day: "numeric" });
 }
 
+/** The player's ×3 chip going into this race (null when the season has no chips). */
+export type ChipInfo = {
+  holding: boolean;
+  frozen: boolean;
+  used: number;
+  rank: number | null;
+  max: number;
+  gap: number;
+  top: number;
+} | null;
+
 export function TeamBuilder({
   race,
   budget,
@@ -48,6 +59,8 @@ export function TeamBuilder({
   initialPicks,
   savedAt: initialSavedAt,
   origin,
+  chip = null,
+  initialTriple = false,
 }: {
   race: RaceInfo;
   budget: number;
@@ -56,10 +69,14 @@ export function TeamBuilder({
   initialPicks: Picks;
   savedAt: string | null;
   origin: "manual" | "random" | "auto_filled" | null;
+  chip?: ChipInfo;
+  initialTriple?: boolean;
 }) {
   const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [picks, setPicks] = useState<Picks>(initialPicks);
   const [saved, setSaved] = useState<Picks>(initialPicks);
+  const [triple, setTriple] = useState(initialTriple);
+  const [savedTriple, setSavedTriple] = useState(initialTriple);
   const [savedAt, setSavedAt] = useState(initialSavedAt);
   const [active, setActive] = useState<Slot | null>(null);
   const listRef = useRef<HTMLElement>(null);
@@ -108,7 +125,8 @@ export function TeamBuilder({
   const penalty = budgetPenalty(price, budget);
   const issues = lineupIssues(picks, byId, doubleCap);
   const badIds = new Set(issues.map((i) => ("assetId" in i ? i.assetId : "")));
-  const dirty = SLOTS.some((s) => (picks[s] ?? null) !== (saved[s] ?? null));
+  const dirty = SLOTS.some((s) => (picks[s] ?? null) !== (saved[s] ?? null)) || triple !== savedTriple;
+  const canChip = !!chip?.holding && !chip.frozen;
   const savedEmpty = SLOTS.filter((s) => !saved[s]).map((s) => (s === "double" ? "D1 ×2" : SLOT_LABEL[s]));
   const inTeam = new Set(SLOTS.map((s) => picks[s]).filter(Boolean) as AssetId[]);
   const name = (id: AssetId) => byId.get(id)?.ticker ?? "?";
@@ -141,9 +159,10 @@ export function TeamBuilder({
   function save() {
     setError(null);
     start(async () => {
-      const r = await saveTeam(race.id, picks);
+      const r = await saveTeam(race.id, picks, triple && canChip);
       if (r.ok) {
         setSaved(picks);
+        setSavedTriple(triple && canChip);
         setSavedAt(r.savedAt);
         setNow(Date.now());
       } else setError(r.error);
@@ -219,7 +238,9 @@ export function TeamBuilder({
                 >
                   <span className="w-11 shrink-0 text-xs font-bold text-muted">
                     {SLOT_LABEL[slot]}
-                    {slot === "double" && <span className="ml-1 rounded bg-red px-1 text-[10px] text-white">×2</span>}
+                    {slot === "double" && (
+                      <span className="ml-1 rounded bg-red px-1 text-[10px] text-white">{triple && canChip ? "×3" : "×2"}</span>
+                    )}
                   </span>
                   {a ? (
                     <>
@@ -255,6 +276,19 @@ export function TeamBuilder({
             );
           })}
         </ul>
+
+        {chip && (
+          <ChipPanel
+            chip={chip}
+            on={triple && canChip}
+            locked={locked}
+            hasDouble={!!picks.double}
+            onToggle={() => {
+              setError(null);
+              setTriple(!triple);
+            }}
+          />
+        )}
 
         <div ref={summaryRef}>
         {/* Cost bar */}
@@ -537,6 +571,81 @@ function Group({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** The ×3 chip: switch it on for this race, or see why you can't. */
+function ChipPanel({
+  chip,
+  on,
+  locked,
+  hasDouble,
+  onToggle,
+}: {
+  chip: NonNullable<ChipInfo>;
+  on: boolean;
+  locked: boolean;
+  hasDouble: boolean;
+  onToggle: () => void;
+}) {
+  const count = `${chip.used} of ${chip.max} played this season`;
+  let text: React.ReactNode;
+  if (chip.holding && chip.frozen) {
+    text = (
+      <>
+        You have a chip, but it&apos;s <b>frozen</b> while you&apos;re in the top {chip.top}. It unfreezes if you drop to{" "}
+        {chip.top + 1}th or lower.
+      </>
+    );
+  } else if (chip.holding) {
+    text = locked ? (
+      on ? (
+        <>Played this race: your ×2 driver counts three times.</>
+      ) : (
+        <>Not played this race; you keep it for later.</>
+      )
+    ) : on ? (
+      <>
+        <b>On:</b> your ×2 driver counts <b>three times</b> this race{hasDouble ? "" : ". Pick a ×2 driver first"}. Nobody sees it
+        until the lock. It can backfire: a negative score is tripled too.
+      </>
+    ) : (
+      <>You have a chip. Switch it on to make your ×2 driver count three times this race.</>
+    );
+  } else if (chip.used >= chip.max) {
+    text = <>You&apos;ve played all {chip.max} chips this season.</>;
+  } else {
+    text = (
+      <>
+        No chip right now. After a race, anyone {chip.gap}+ points behind the player ahead of them, and everyone behind
+        them, earns one (from {chip.top + 1}th place down).
+      </>
+    );
+  }
+  return (
+    <div className={`flex items-center gap-2 border-t border-line px-3 py-2 text-xs ${on ? "bg-red/10" : ""}`}>
+      <span
+        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold ${
+          chip.holding && !chip.frozen ? "bg-red text-white" : "bg-black/10 text-muted dark:bg-white/10"
+        }`}
+      >
+        ×3
+      </span>
+      <span className="min-w-0 flex-1">
+        {text} <span className="text-muted">· {count}</span>
+      </span>
+      {chip.holding && !chip.frozen && !locked && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          onClick={onToggle}
+          className={`shrink-0 rounded px-3 py-1 text-xs font-semibold ${on ? "bg-red text-white" : "border border-red text-red"}`}
+        >
+          {on ? "Playing ×3" : "Play ×3"}
+        </button>
+      )}
     </div>
   );
 }

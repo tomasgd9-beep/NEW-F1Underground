@@ -92,6 +92,8 @@ export const seasons = pgTable("seasons", {
   budget: numeric("budget", { precision: 6, scale: 2 }).notNull().default("100"),
   doubleCap: numeric("double_cap", { precision: 6, scale: 2 }).notNull().default("20"),
   status: seasonStatus("status").notNull().default("upcoming"),
+  /** The ×3 chip is on for this season (see src/lib/chips.ts). Off for seasons played before it existed. */
+  chips: boolean("chips").notNull().default(true),
 });
 
 export const races = pgTable(
@@ -303,6 +305,8 @@ export const picks = pgTable(
     /** Correction so an imported race scores exactly what the old spreadsheet said (0 for site-made teams). */
     scoreAdjust: integer("score_adjust").notNull().default(0),
     origin: pickOrigin("origin").notNull().default("manual"),
+    /** The player switched on their ×3 chip for this race: the ×2 driver counts three times. Only ever set by the player. */
+    triple: boolean("triple").notNull().default(false),
     savedAt: timestamp("saved_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [uniqueIndex("picks_player_race").on(t.playerId, t.raceId)],

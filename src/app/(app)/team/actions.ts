@@ -11,10 +11,10 @@ export type SaveResult =
   | { ok: true; savedAt: string; price: number; penalty: number }
   | { ok: false; error: string };
 
-export async function saveTeam(raceId: number, picks: Picks): Promise<SaveResult> {
+export async function saveTeam(raceId: number, picks: Picks, triple = false): Promise<SaveResult> {
   const v = await requireMember();
   try {
-    const r = await savePicks(getDb(), v.userId, raceId, picks);
+    const r = await savePicks(getDb(), v.userId, raceId, picks, new Date(), triple === true);
     revalidatePath("/team");
     return { ok: true, savedAt: r.savedAt.toISOString(), price: r.price, penalty: r.penalty };
   } catch (e) {

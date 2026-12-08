@@ -12,6 +12,7 @@ import {
   seasons,
   stints,
 } from "@/db/schema";
+import { chipStatusFor } from "@/lib/chips";
 import { LeagueError, getPlayerForUser, logActivity } from "@/lib/league";
 import {
   SLOTS,
@@ -250,13 +251,17 @@ export async function myPicks(db: Db, playerId: number, raceId: number): Promise
   return row;
 }
 
-/** Save the signed-in player's team for a race. The deadline is enforced here, not in the browser. */
+/**
+ * Save the signed-in player's team for a race. The deadline is enforced here, not in the browser.
+ * `triple` switches the ×3 chip on; it's only accepted when the player can play one.
+ */
 export async function savePicks(
   db: Db,
   userId: string,
   raceId: number,
   picks: Picks,
   now = new Date(),
+  triple = false,
 ): Promise<{ savedAt: Date; price: number; penalty: number }> {
   const player = await getPlayerForUser(db, userId);
   if (!player?.active) throw new LeagueError("Only league members can save a team.");
@@ -277,6 +282,13 @@ export async function savePicks(
   const issues = lineupIssues(clean, byId, race.doubleCap);
   if (issues.length) throw new LeagueError("Your team breaks a rule; fix the highlighted picks.");
 
+  if (triple) {
+    if (!clean.double) throw new LeagueError("Pick a ×2 driver to play your ×3 chip.");
+    const chip = await chipStatusFor(db, player.leagueId, player.id, race);
+    if (!chip?.holding) throw new LeagueError("You don't have a ×3 chip to play.");
+    if (chip.frozen) throw new LeagueError("Your ×3 chip is frozen while you're in the top 5.");
+  }
+
   const num = (id: AssetId | null | undefined) => (id ? parseAssetId(id)!.num : null);
   const values = {
     doubleStintId: num(clean.double),
@@ -286,6 +298,7 @@ export async function savePicks(
     driver4StintId: num(clean.d4),
     constructorId: num(clean.team),
     origin: "manual" as const,
+    triple,
     savedAt: now,
   };
   await db
@@ -293,6 +306,6 @@ export async function savePicks(
     .values({ playerId: player.id, raceId, ...values })
     .onConflictDoUpdate({ target: [picksTable.playerId, picksTable.raceId], set: values });
   const price = teamPrice(clean, byId);
-  await logActivity(db, userId, "team_saved", { raceId, playerId: player.id }, { leagueId: player.leagueId });
+  await logActivity(db, userId, "team_saved", { raceId, playerId: player.id, ...(triple ? { triple } : {}) }, { leagueId: player.leagueId });
   return { savedAt: now, price, penalty: budgetPenalty(price, race.budget) };
 }

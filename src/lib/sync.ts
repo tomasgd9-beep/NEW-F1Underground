@@ -390,9 +390,16 @@ async function fillAndFreeze(
       };
       const existing = byPlayer.get(r.playerId);
       if (existing) {
+        // A ×3 chip only ever triples the ×2 driver the player chose: if the lock had to
+        // replace that driver, the chip is switched off and stays with the player.
+        const chipOff = existing.triple && values.doubleStintId !== existing.doubleStintId ? { triple: false } : {};
         await db
           .update(picks)
-          .set(r.origin === "manual" ? { frozenTeamPrice: values.frozenTeamPrice, penalty: values.penalty } : { ...values, origin: r.origin })
+          .set(
+            r.origin === "manual"
+              ? { frozenTeamPrice: values.frozenTeamPrice, penalty: values.penalty }
+              : { ...values, origin: r.origin, ...chipOff },
+          )
           .where(eq(picks.id, existing.id));
       } else {
         await db.insert(picks).values({ playerId: r.playerId, raceId: race.id, ...values, origin: r.origin, savedAt: now });
