@@ -1,16 +1,17 @@
 // One job run against f1fantasytools, shared by the 5-minute timer, GitHub's backup schedule and
 // the Admin "Sync now" button.
 import type { Db } from "@/db";
-import { fetchExpectedPoints, fetchLive } from "@/lib/fft";
+import { fetchExpectedPoints, fetchLive, type FftLive } from "@/lib/fft";
 import { logActivity } from "@/lib/league";
 import { alertCommissioners, sendDeadlineReminders, sendLockNotices } from "@/lib/notify";
 import { runJob, type RunResult } from "@/lib/sync";
 import { sendAutoRecaps } from "@/lib/recap-email";
 import { alertMissingPoints } from "@/lib/availability";
 
-export async function runScheduledJob(db: Db, actor = "job"): Promise<RunResult> {
+/** `prefetched` is the f1fantasytools page when the caller already read it (to decide whether to run). */
+export async function runScheduledJob(db: Db, actor = "job", prefetched?: FftLive): Promise<RunResult> {
   try {
-    const live = await fetchLive();
+    const live = prefetched ?? (await fetchLive());
     const res = await runJob(db, live, (round) => fetchExpectedPoints(round));
     await logActivity(db, actor, "sync", {
       current: res.sync?.current,

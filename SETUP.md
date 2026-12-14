@@ -104,6 +104,11 @@ emails on time, have a free outside timer call the site every 5 minutes:
    - **Advanced → Headers**: name `Authorization`, value `Bearer ` followed by the
      same password (one space after Bearer)
    - Save, then **Test run**: it should answer `{"ok":true,...}`.
+   - Keep it at every 5 minutes all year. Between races it only does a full run once an
+     hour, and in the off-season once a day (12:00 UTC); the other calls answer
+     `{"ok":true,"skipped":true,...}` without touching the database, so Neon can sleep and
+     stay inside the free plan's 100 compute-hours a month. Add `?force=1` to the URL for a
+     full run on demand.
 
 The GitHub job can stay on as a backup. As a last resort, the first page visit
 after a deadline also locks the race.

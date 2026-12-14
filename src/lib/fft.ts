@@ -234,6 +234,7 @@ export function raceLabel(race: FftRace): string {
   const code =
     (race.city && CITY_CODES[race.city]) ||
     (race.countryCode && race.countryCode.slice(0, 3).toUpperCase()) ||
-    race.name.replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase();
+    (race.name ?? "").replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase() ||
+    "TBC";
   return `R${String(race.roundNumber).padStart(2, "0")} ${code}`;
 }
