@@ -95,6 +95,24 @@ describe("syncing from f1fantasytools", () => {
     expect(await db.select().from(s.stints)).toHaveLength(8); // OCO skipped: no Haas in the fixture
   });
 
+  it("doesn't rewrite drivers and points for a race already stored as final", async () => {
+    await syncFromFft(db, fixture());
+    const before = await db.select().from(s.assetPoints);
+    const changed = fixture();
+    changed.drivers.find((d) => d.id === "RED_VER")!.raceResult!.R!.totalPoints = { points: 999 };
+    const res = await syncFromFft(db, changed);
+    expect(res.points).toBe(0);
+    expect(await db.select().from(s.assetPoints)).toEqual(before);
+  });
+
+  it("ignores an empty next race on an off-season page", async () => {
+    const live = fixture();
+    live.race.nextRace = {} as FftLive["race"];
+    const res = await syncFromFft(db, live);
+    expect(res.next).toBeNull();
+    expect(await db.select().from(s.races)).toHaveLength(1);
+  });
+
   it("moves the league on to Vegas once Brazil is final", async () => {
     await syncFromFft(db, fixture());
     expect((await currentRace(db))?.label).toBe("R21 VEG");

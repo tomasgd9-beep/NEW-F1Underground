@@ -29,6 +29,7 @@ import {
   type FftRace,
 } from "@/lib/fft";
 import { logActivity } from "@/lib/league";
+import { realRace } from "@/lib/quiet";
 import { budgetPenalty, constructorAssetId, driverId, parseAssetId } from "@/lib/lineup";
 import { fillPartial, randomTeams, type Team } from "@/lib/optimiser";
 import { applyFloor, formulaPrice, round2 } from "@/lib/pricing";
@@ -223,10 +224,18 @@ export async function syncFromFft(db: Db, live: FftLive): Promise<SyncSummary> {
     .values({ year, status: "active" })
     .onConflictDoUpdate({ target: seasons.year, set: { status: "active" } })
     .returning();
+  // A race already stored as final whose page is still final has nothing new: skip the ~70
+  // driver and points writes (they are most of a run's queries, every 5 minutes otherwise).
+  const [before] = await db.select({ results: races.results }).from(races).where(eq(races.fftId, live.race.id)).limit(1);
+  const settled = before?.results === "final" && resultsState(live.race) === "final";
   const cur = await upsertRace(db, season.id, live.race, true);
-  const nxt = live.race.nextRace ? await upsertRace(db, season.id, live.race.nextRace, false) : null;
-  await upsertAssets(db, live, cur.id);
-  const points = await writePoints(db, live, cur.id);
+  // Off-season pages can carry an empty next race (no id or round): ignore it.
+  const nxt = realRace(live.race.nextRace) ? await upsertRace(db, season.id, live.race.nextRace, false) : null;
+  let points = 0;
+  if (!settled) {
+    await upsertAssets(db, live, cur.id);
+    points = await writePoints(db, live, cur.id);
+  }
   return { season: year, current: cur.label, next: nxt?.label ?? null, points, state: cur.results };
 }
 

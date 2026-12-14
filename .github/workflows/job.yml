@@ -1,7 +1,9 @@
 name: League job
-# Every 15 minutes: sync races and points from f1fantasytools, lock teams at
-# the deadline, price the next race. GitHub may start scheduled runs a few
-# minutes late; the website enforces the deadline itself, so that's fine.
+# Backup to the cron-job.org timer: sync races and points from f1fantasytools,
+# lock teams at the deadline, price the next race. GitHub starts scheduled runs
+# late and irregularly; the website enforces the deadline itself, so that's fine.
+# Off-season runs skip outside 12:00 UTC so the database can sleep; "Run workflow"
+# by hand always runs.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -28,3 +30,4 @@ jobs:
           EMAIL_SERVER: ${{ secrets.EMAIL_SERVER }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APP_URL: https://new-f1-underground.vercel.app
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
